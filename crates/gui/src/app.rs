@@ -68,6 +68,17 @@ pub struct PlotterApp {
     /// Open SVG documents; `active` indexes the one shown in the preview.
     pub(crate) documents: Vec<Document>,
     pub(crate) active: usize,
+    /// When set, the preview shows only this layer of the active document
+    /// (issue #5 thumbnail column); None shows the whole document.
+    pub(crate) preview_layer: Option<usize>,
+    /// Simulation state (issue #5): playing flag, reveal fraction 0..1 of
+    /// the total toolpath length, and the playback speed factor.
+    pub(crate) sim_playing: bool,
+    pub(crate) sim_progress: f64,
+    pub(crate) sim_speed: f64,
+    /// Last out-of-bounds segment count logged to the console (issue #5),
+    /// so we only log when it changes.
+    pub(crate) oob_logged: Option<usize>,
 
     /// The pen library (issue #2).
     pub(crate) pens: Vec<Pen>,
@@ -107,6 +118,11 @@ impl PlotterApp {
             caps: None,
             documents: Vec::new(),
             active: 0,
+            preview_layer: None,
+            sim_playing: false,
+            sim_progress: 1.0, // fully drawn until play is pressed
+            sim_speed: 1.0,
+            oob_logged: None,
             pens: Vec::new(),
             settings: JobSettings::load_or_default(),
             last_dir: load_last_dir(),
@@ -302,6 +318,7 @@ impl PlotterApp {
             expanded: true,
         });
         self.active = self.documents.len() - 1;
+        self.preview_layer = None;
     }
 
     /// Re-parse a document's SVG from disk (e.g. after editing the source
@@ -329,6 +346,7 @@ impl PlotterApp {
         }
         if self.active >= self.documents.len() {
             self.active = self.documents.len().saturating_sub(1);
+            self.preview_layer = None;
         }
     }
 
