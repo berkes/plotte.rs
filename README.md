@@ -1,9 +1,11 @@
 # Plotte.rs
 
-A lightweight, crash-free desktop controller for UUNA TEK / iDraw pen
-plotters (DrawCore boards running GRBL 1.1). Loads multi-color SVGs,
-lets you resize and position the artwork on the paper, and streams
-G-code over USB serial — pausing between colors so you can swap pens.
+An opinioated, desktop controller for UUNA TEK / iDraw pen plotters (DrawCore boards running GRBL 1.1).
+
+* lets you resize and position the artwork on the paper with preview and simulation.
+* has workflow to plot multiple files with multiple layers.
+* streams G-code over USB serial.
+* saves G-code per layer.
 
 Forked from [LordKromdar/uunatek_3_software](https://github.com/LordKromdar/uunatek_3_software).
 The original python version can be found under `./python`.
