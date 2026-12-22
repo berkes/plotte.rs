@@ -575,11 +575,10 @@ impl Actor {
         }
         if !self.aborting {
             self.fill_rx_buffer(&mut s);
-            self.service_waits(&mut s);
-        }
-        // service_waits may have finished the job (stream set to None).
-        if self.stream.is_none() {
-            return false;
+            // service_waits may finish the job; it reports that.
+            if self.service_waits(&mut s) {
+                return false;
+            }
         }
         self.stream = Some(s);
         true
@@ -697,7 +696,8 @@ impl Actor {
     }
 
     /// Phases that poll `?` and wait for the machine to be Idle.
-    fn service_waits(&mut self, s: &mut StreamState) {
+    /// Returns true when the job finished (stream cleared).
+    fn service_waits(&mut self, s: &mut StreamState) -> bool {
         let now = Instant::now();
         let poll_due = s
             .last_status_poll
@@ -720,6 +720,7 @@ impl Actor {
             }
             Phase::Drain if s.saw_idle => {
                 self.finish_job(true, "plot complete".into());
+                return true;
             }
             Phase::WaitIdlePark(_) | Phase::Drain if poll_due => {
                 s.last_status_poll = Some(now);
@@ -727,6 +728,7 @@ impl Actor {
             }
             _ => {}
         }
+        false
     }
 
     fn abort_with(&mut self, message: String) {
@@ -1056,5 +1058,186 @@ mod tests {
             event_rx.try_recv(),
             Ok(Event::JobEnded { ok: true, .. })
         ));
+    }
+
+    // ---- mock serial port ----
+
+    use std::collections::VecDeque as ByteQueue;
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    struct MockPort {
+        written: Arc<Mutex<Vec<u8>>>,
+        incoming: Arc<Mutex<ByteQueue<u8>>>,
+    }
+
+    impl Read for MockPort {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let mut q = self.incoming.lock().unwrap();
+            if q.is_empty() {
+                return Ok(0); // read timeout
+            }
+            let n = buf.len().min(q.len());
+            for (i, b) in q.drain(..n).enumerate() {
+                buf[i] = b;
+            }
+            Ok(n)
+        }
+    }
+
+    impl Write for MockPort {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.written.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    type SPResult<T> = std::result::Result<T, serialport::Error>;
+
+    impl serialport::SerialPort for MockPort {
+        fn name(&self) -> Option<String> {
+            Some("mock".into())
+        }
+        fn baud_rate(&self) -> SPResult<u32> {
+            Ok(BAUD)
+        }
+        fn data_bits(&self) -> SPResult<serialport::DataBits> {
+            Ok(serialport::DataBits::Eight)
+        }
+        fn flow_control(&self) -> SPResult<serialport::FlowControl> {
+            Ok(serialport::FlowControl::None)
+        }
+        fn parity(&self) -> SPResult<serialport::Parity> {
+            Ok(serialport::Parity::None)
+        }
+        fn stop_bits(&self) -> SPResult<serialport::StopBits> {
+            Ok(serialport::StopBits::One)
+        }
+        fn timeout(&self) -> Duration {
+            PORT_READ_TIMEOUT
+        }
+        fn set_timeout(&mut self, _: Duration) -> SPResult<()> {
+            Ok(())
+        }
+        fn set_baud_rate(&mut self, _: u32) -> SPResult<()> {
+            Ok(())
+        }
+        fn set_data_bits(&mut self, _: serialport::DataBits) -> SPResult<()> {
+            Ok(())
+        }
+        fn set_flow_control(&mut self, _: serialport::FlowControl) -> SPResult<()> {
+            Ok(())
+        }
+        fn set_parity(&mut self, _: serialport::Parity) -> SPResult<()> {
+            Ok(())
+        }
+        fn set_stop_bits(&mut self, _: serialport::StopBits) -> SPResult<()> {
+            Ok(())
+        }
+        fn write_request_to_send(&mut self, _: bool) -> SPResult<()> {
+            Ok(())
+        }
+        fn write_data_terminal_ready(&mut self, _: bool) -> SPResult<()> {
+            Ok(())
+        }
+        fn read_clear_to_send(&mut self) -> SPResult<bool> {
+            Ok(false)
+        }
+        fn read_data_set_ready(&mut self) -> SPResult<bool> {
+            Ok(false)
+        }
+        fn read_ring_indicator(&mut self) -> SPResult<bool> {
+            Ok(false)
+        }
+        fn read_carrier_detect(&mut self) -> SPResult<bool> {
+            Ok(false)
+        }
+        fn clear(&self, _: serialport::ClearBuffer) -> SPResult<()> {
+            Ok(())
+        }
+        fn bytes_to_read(&self) -> SPResult<u32> {
+            Ok(0)
+        }
+        fn bytes_to_write(&self) -> SPResult<u32> {
+            Ok(0)
+        }
+        fn try_clone(&self) -> SPResult<Box<dyn serialport::SerialPort>> {
+            Err(serialport::Error::new(
+                serialport::ErrorKind::Unknown,
+                "no clone",
+            ))
+        }
+        fn set_break(&self) -> SPResult<()> {
+            Ok(())
+        }
+        fn clear_break(&self) -> SPResult<()> {
+            Ok(())
+        }
+    }
+
+    struct MockHarness {
+        actor: Actor,
+        written: Arc<Mutex<Vec<u8>>>,
+        incoming: Arc<Mutex<ByteQueue<u8>>>,
+        events: Receiver<Event>,
+    }
+
+    fn actor_with_mock() -> MockHarness {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let incoming = Arc::new(Mutex::new(ByteQueue::new()));
+        let port = MockPort {
+            written: written.clone(),
+            incoming: incoming.clone(),
+        };
+        let (cmd_tx, cmd_rx) = unbounded();
+        let (event_tx, event_rx) = unbounded();
+        drop(cmd_tx);
+        let mut actor = Actor::new(cmd_rx, event_tx);
+        actor.port = Some(Box::new(port));
+        MockHarness {
+            actor,
+            written,
+            incoming,
+            events: event_rx,
+        }
+    }
+
+    fn written_text(written: &Arc<Mutex<Vec<u8>>>) -> String {
+        String::from_utf8_lossy(&written.lock().unwrap()).into_owned()
+    }
+
+    #[test]
+    fn park_line_is_sent_after_header_oks() {
+        let mut h = actor_with_mock();
+        h.actor.start_job(test_job());
+        h.actor.pump(); // sends the header
+        assert!(written_text(&h.written).contains("G21\n"));
+        // Machine acks the header line.
+        h.incoming.lock().unwrap().extend(b"ok\n");
+        h.actor.pump();
+        let text = written_text(&h.written);
+        assert!(
+            text.contains("G0 X0 Y0\n"),
+            "park move must be sent after header ok; written so far: {text:?}"
+        );
+        // The park move is acked, the machine reports Idle: the streamer
+        // must reach WaitPen and emit PenChange (this is what opens the
+        // GUI's modal).
+        h.incoming
+            .lock()
+            .unwrap()
+            .extend(b"ok\n<Idle|MPos:0,0,0|WCO:0,0,0>\n");
+        h.actor.pump(); // park ok -> WaitIdlePark; Idle report -> WaitPen
+        let got_pen_change = h
+            .events
+            .try_iter()
+            .any(|ev| matches!(ev, Event::PenChange { .. }));
+        assert!(
+            got_pen_change,
+            "streamer must emit PenChange after park+Idle"
+        );
     }
 }
