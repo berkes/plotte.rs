@@ -562,6 +562,9 @@ impl Actor {
         }
         for line in lines {
             if let Some(status) = parse_status(&line) {
+                if status.state == "Idle" {
+                    s.saw_idle = true;
+                }
                 self.emit(Event::Status(status));
             } else {
                 self.handle_stream_line(&mut s, line);
@@ -1004,5 +1007,54 @@ mod tests {
         };
         // 2 header + (10+1 park) + (5+1 park) + 1 sync + 1 footer = 21
         assert_eq!(job.total_lines(), 21);
+    }
+
+    fn test_job() -> PlotJob {
+        PlotJob {
+            layers: vec![LayerJob {
+                color: "#000000".into(),
+                gcode: vec!["G1 X1".into()],
+            }],
+            header: vec!["G21".into()],
+            footer: vec!["G0 X0 Y0".into()],
+            park_xy: (0.0, 0.0),
+            pen_up_z: 0.0,
+            z_feed: 2500.0,
+        }
+    }
+
+    #[test]
+    fn idle_status_advances_wait_idle_park_to_wait_pen() {
+        let (cmd_tx, cmd_rx) = unbounded();
+        let (event_tx, event_rx) = unbounded();
+        drop(cmd_tx);
+        let mut actor = Actor::new(cmd_rx, event_tx);
+        let mut s = StreamState::new(test_job());
+        s.phase = Phase::WaitIdlePark(0);
+        s.saw_idle = true; // set by pump() when an <Idle|...> report arrives
+        actor.service_waits(&mut s);
+        assert_eq!(s.phase, Phase::WaitPen(0));
+        assert!(matches!(
+            event_rx.try_recv(),
+            Ok(Event::PenChange { index: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn idle_status_finishes_job_in_drain() {
+        let (cmd_tx, cmd_rx) = unbounded();
+        let (event_tx, event_rx) = unbounded();
+        drop(cmd_tx);
+        let mut actor = Actor::new(cmd_rx, event_tx);
+        actor.stream = Some(StreamState::new(test_job()));
+        let mut s = actor.stream.take().unwrap();
+        s.phase = Phase::Drain;
+        s.saw_idle = true;
+        actor.service_waits(&mut s);
+        assert!(actor.stream.is_none(), "job must finish after Drain+Idle");
+        assert!(matches!(
+            event_rx.try_recv(),
+            Ok(Event::JobEnded { ok: true, .. })
+        ));
     }
 }
