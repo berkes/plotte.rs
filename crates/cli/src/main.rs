@@ -72,6 +72,7 @@ enum Cmd {
 }
 
 fn main() -> anyhow::Result<()> {
+    env_logger::init();
     match Cli::parse().cmd {
         Cmd::Ports => {
             for (dev, desc) in grbl::list_serial_ports() {

@@ -19,3 +19,4 @@ grbl = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
 crossbeam-channel = { workspace = true }
+env_logger = { workspace = true }

@@ -329,13 +329,25 @@ impl Actor {
     }
 
     fn send_line(&mut self, line: &str) {
-        let mut data = line.trim().as_bytes().to_vec();
+        let trimmed = line.trim();
+        let mut data = trimmed.as_bytes().to_vec();
         data.push(b'\n');
-        self.write_bytes(&data);
+        if self.write_bytes(&data) {
+            log::trace!("> {trimmed}");
+        }
     }
 
     fn send_realtime(&mut self, code: &[u8]) {
-        self.write_bytes(code);
+        if self.write_bytes(code) {
+            let label = match code {
+                RT_FEED_HOLD => "feed hold '!'",
+                RT_CYCLE_START => "cycle start '~'",
+                RT_SOFT_RESET => "soft reset 0x18",
+                RT_STATUS => "status '?'",
+                _ => return log::trace!("> realtime {code:?}"),
+            };
+            log::trace!("> [{label}]");
+        }
     }
 
     /// Move whatever bytes arrived into `rxbuf`; return all complete
@@ -357,6 +369,7 @@ impl Actor {
             }
             if !line.is_empty() {
                 if let Ok(text) = String::from_utf8(line) {
+                    log::trace!("< {text}");
                     lines.push(text);
                 }
             }
@@ -471,6 +484,7 @@ impl Actor {
             Ok(mut port) => {
                 // Wake GRBL: it sleeps until it sees a newline.
                 let _ = port.write(b"\r\n\r\n");
+                log::trace!("> [wake-up newline]");
                 thread::sleep(BANNER_WAIT);
                 let _ = port.clear(serialport::ClearBuffer::Input);
                 let mut chunk = [0u8; 4096];
@@ -624,6 +638,7 @@ impl Actor {
             s.remaining.pop_front();
             if self.write_bytes(&data) {
                 s.pending.push_back(data.len());
+                log::trace!("> {}", line.trim());
             } else {
                 self.abort_with("serial write failed".into());
                 return;
