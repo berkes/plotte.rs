@@ -70,29 +70,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config jq curl
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
-      - name: Get crates.io publish token via OIDC
-        id: oidc
-        run: |
-          OIDC_TOKEN=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://crates.io" | jq -r .value)
-          HTTP_CODE=$(curl -s -o /tmp/cratesio_resp.json -w "%{http_code}" -X POST \
-            "https://crates.io/api/v1/trusted_publishing/auth" \
-            -H "Authorization: Bearer $OIDC_TOKEN" \
-            -H "Content-Type: application/json")
-          echo "crates.io auth HTTP status: $HTTP_CODE"
-          echo "crates.io response keys: $(jq -r 'keys | join(", ")' /tmp/cratesio_resp.json 2>/dev/null || echo 'parse error')"
-          PUBLISH_TOKEN=$(jq -r '.token // empty' /tmp/cratesio_resp.json)
-          if [ -z "$PUBLISH_TOKEN" ]; then
-            echo "ERROR: no token in response. Full response (token redacted):"
-            jq 'del(.token) | .' /tmp/cratesio_resp.json
-            exit 1
-          fi
-          echo "CARGO_REGISTRY_TOKEN=$PUBLISH_TOKEN" >> "$GITHUB_ENV"
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
       # Publish in dependency order: config first, then dependents.
       - run: cargo publish -p plotte-rs-config
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
       - run: cargo publish -p plotte-rs-svg2gcode
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
       - run: cargo publish -p plotte-rs-grbl
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
       - run: cargo publish -p plotte-rs-cli
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
       - run: cargo publish -p plotte-rs-gui
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
