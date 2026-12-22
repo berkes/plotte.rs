@@ -13,3 +13,4 @@ config = { workspace = true }
 crossbeam-channel = { workspace = true }
 serialport = { workspace = true }
 anyhow = { workspace = true }
+log = { workspace = true }
