@@ -52,11 +52,55 @@ pub(crate) enum EntryState {
 }
 
 /// One (document, layer, pen) entry in the plot queue (issue #4).
+/// Named `QueueEntry` rather than `PlotJob` to avoid clashing with
+/// `grbl::PlotJob` (the G-code bundle sent to the machine).
 #[derive(Clone, Debug)]
 pub(crate) struct QueueEntry {
     pub(crate) doc: usize,
     pub(crate) layer: usize,
     pub(crate) pen: Option<usize>,
+    pub(crate) state: EntryState,
+}
+
+/// The plot queue (issue #4): entries across all documents plus the run
+/// state. A dedicated struct so the queue can later be serialized and
+/// restored between runs (issue #6).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PlotQueue {
+    pub(crate) entries: Vec<QueueEntry>,
+    /// Index of the entry currently being plotted or awaiting a pen change.
+    pub(crate) pos: usize,
+    /// Whether a queue run is in progress (Plot pressed, not yet finished
+    /// or stopped).
+    pub(crate) active: bool,
+}
+
+impl PlotQueue {
+    /// The entry currently being plotted or awaiting a pen change.
+    pub(crate) fn current(&self) -> Option<&QueueEntry> {
+        self.entries.get(self.pos)
+    }
+
+    pub(crate) fn current_mut(&mut self) -> Option<&mut QueueEntry> {
+        self.entries.get_mut(self.pos)
+    }
+
+    /// Entries finished or skipped.
+    pub(crate) fn settled_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| matches!(e.state, EntryState::Done | EntryState::Skipped))
+            .count()
+    }
+}
+
+/// One display row in the Run panel's queue list (issue #4): a queue
+/// entry with its document name and layer details resolved.
+pub(crate) struct QueueRow {
+    pub(crate) index: usize,
+    pub(crate) doc_name: String,
+    pub(crate) color: String,
+    pub(crate) n_paths: usize,
     pub(crate) state: EntryState,
 }
 
@@ -111,15 +155,8 @@ pub struct PlotterApp {
     pub(crate) pen_change: Option<PenChange>,
     pub(crate) save_gcode_to: Option<PathBuf>,
 
-    /// The plot queue: (doc, layer, pen) entries across all documents
-    /// (issue #4). Empty when no queue run is active.
-    pub(crate) queue: Vec<QueueEntry>,
-    /// Index into `queue` of the entry currently being plotted or awaiting
-    /// pen change.
-    pub(crate) queue_pos: usize,
-    /// Whether a queue run is in progress (Plot pressed, not yet finished
-    /// or stopped).
-    pub(crate) queue_active: bool,
+    /// The plot queue across all documents (issue #4).
+    pub(crate) queue: PlotQueue,
 
     /// Currently selected workflow step in the navigation shell.
     pub(crate) step: Step,
@@ -152,9 +189,7 @@ impl PlotterApp {
             status: None,
             pen_change: None,
             save_gcode_to: None,
-            queue: Vec::new(),
-            queue_pos: 0,
-            queue_active: false,
+            queue: PlotQueue::default(),
             step: Step::Documents,
             steps_collapsed: false,
         }
@@ -248,24 +283,24 @@ impl PlotterApp {
             }
             Event::LayerStarted { index: _, color } => {
                 self.log(format!(">> plotting: {}", color));
-                if self.queue_active {
-                    if let Some(entry) = self.queue.get_mut(self.queue_pos) {
+                if self.queue.active {
+                    if let Some(entry) = self.queue.current_mut() {
                         entry.state = EntryState::Plotting;
                     }
                 }
             }
             Event::PenChange { index: _, color } => {
-                let pen_name = if self.queue_active {
+                let pen_name = if self.queue.active {
                     self.queue
-                        .get(self.queue_pos)
+                        .current()
                         .and_then(|e| e.pen)
                         .and_then(|pi| self.pens.get(pi))
                         .map(|p| p.name.clone())
                 } else {
                     None
                 };
-                if self.queue_active {
-                    if let Some(entry) = self.queue.get_mut(self.queue_pos) {
+                if self.queue.active {
+                    if let Some(entry) = self.queue.current_mut() {
                         entry.state = EntryState::PausedForPen;
                     }
                 }
@@ -283,12 +318,12 @@ impl PlotterApp {
                     if ok { "ok" } else { "stopped" },
                     message
                 ));
-                if self.queue_active {
+                if self.queue.active {
                     if ok {
-                        if let Some(entry) = self.queue.get_mut(self.queue_pos) {
+                        if let Some(entry) = self.queue.current_mut() {
                             entry.state = EntryState::Done;
                         }
-                        self.queue_pos += 1;
+                        self.queue.pos += 1;
                         self.send_next_queue_entry();
                     } else {
                         self.stop_queue();
@@ -502,59 +537,66 @@ impl PlotterApp {
     /// Send the next pending queue entry to the machine. Skips entries
     /// marked Skipped. When the queue is exhausted, marks the run inactive.
     pub(crate) fn send_next_queue_entry(&mut self) {
-        while self.queue_pos < self.queue.len() {
-            if self.queue[self.queue_pos].state != EntryState::Pending {
-                self.queue_pos += 1;
+        while self.queue.pos < self.queue.entries.len() {
+            if self.queue.entries[self.queue.pos].state != EntryState::Pending {
+                self.queue.pos += 1;
                 continue;
             }
-            let (doc, layer) = (
-                self.queue[self.queue_pos].doc,
-                self.queue[self.queue_pos].layer,
-            );
+            let (doc, layer) = {
+                let e = &self.queue.entries[self.queue.pos];
+                (e.doc, e.layer)
+            };
             if let Some(job) = self.build_layer_job(doc, layer) {
-                self.queue[self.queue_pos].state = EntryState::Plotting;
+                self.queue.entries[self.queue.pos].state = EntryState::Plotting;
                 let n = job.total_lines();
                 self.log(format!(
                     "Queue [{}/{}]: doc {} layer {} ({} lines).",
-                    self.queue_pos + 1,
-                    self.queue.len(),
+                    self.queue.pos + 1,
+                    self.queue.entries.len(),
                     doc,
                     layer,
                     n
                 ));
                 self.machine.send(Command::SendJob(job));
             } else {
-                self.queue[self.queue_pos].state = EntryState::Skipped;
-                self.queue_pos += 1;
+                self.queue.entries[self.queue.pos].state = EntryState::Skipped;
+                self.queue.pos += 1;
                 continue;
             }
             return;
         }
-        self.queue_active = false;
+        self.queue.active = false;
         self.plotting = false;
         self.log("Queue complete.");
     }
 
     /// Build the queue from all documents and start plotting (issue #4).
     pub(crate) fn start_queue(&mut self) {
-        self.queue = self.build_queue();
-        if self.queue.is_empty() {
+        self.queue = PlotQueue {
+            entries: self.build_queue(),
+            pos: 0,
+            active: true,
+        };
+        if self.queue.entries.is_empty() {
+            self.queue.active = false;
             self.log("No layers ticked -- nothing to plot.");
             return;
         }
-        self.queue_pos = 0;
-        self.queue_active = true;
         self.log(format!(
             "Starting queue: {} entr{}.",
-            self.queue.len(),
-            if self.queue.len() == 1 { "y" } else { "ies" }
+            self.queue.entries.len(),
+            if self.queue.entries.len() == 1 {
+                "y"
+            } else {
+                "ies"
+            }
         ));
         self.send_next_queue_entry();
     }
 
     /// Mark a pending queue entry as skipped (issue #4).
     pub(crate) fn skip_queue_entry(&mut self, idx: usize) {
-        if let Some(entry) = self.queue.get_mut(idx) {
+        if let Some(entry) = self.queue.entries.get_mut(idx) {
             if entry.state == EntryState::Pending {
                 entry.state = EntryState::Skipped;
             }
@@ -564,11 +606,40 @@ impl PlotterApp {
     /// Abort the queue run: clear active flag, leave remaining entries
     /// as Pending so they can be re-plotted later (issue #4).
     pub(crate) fn stop_queue(&mut self) {
-        self.queue_active = false;
+        self.queue.active = false;
         self.plotting = false;
         self.paused = false;
         self.pen_change = None;
         self.log("Queue stopped.");
+    }
+
+    /// Display rows for the Run panel's queue list (issue #4). While a
+    /// run is active these reflect the live queue; otherwise they preview
+    /// what `build_queue` would plot.
+    pub(crate) fn queue_rows(&self) -> Vec<QueueRow> {
+        let preview;
+        let entries: &[QueueEntry] = if self.queue.active {
+            &self.queue.entries
+        } else {
+            preview = self.build_queue();
+            &preview
+        };
+        entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, e)| {
+                let doc = self.documents.get(e.doc)?;
+                let art = doc.artwork.as_ref()?;
+                let layer = art.layers.get(e.layer)?;
+                Some(QueueRow {
+                    index,
+                    doc_name: doc.name(),
+                    color: layer.color.clone(),
+                    n_paths: layer.polylines.len(),
+                    state: e.state,
+                })
+            })
+            .collect()
     }
 
     pub(crate) fn save_gcode(&self, path: &std::path::Path) -> anyhow::Result<usize> {
@@ -749,19 +820,19 @@ mod tests {
             vec![None, None],
         )]);
         app.start_queue();
-        assert!(app.queue_active);
-        assert_eq!(app.queue.len(), 2);
-        assert_eq!(app.queue[0].state, EntryState::Plotting);
-        assert_eq!(app.queue[1].state, EntryState::Pending);
-        assert_eq!(app.queue_pos, 0);
+        assert!(app.queue.active);
+        assert_eq!(app.queue.entries.len(), 2);
+        assert_eq!(app.queue.entries[0].state, EntryState::Plotting);
+        assert_eq!(app.queue.entries[1].state, EntryState::Pending);
+        assert_eq!(app.queue.pos, 0);
     }
 
     #[test]
     fn start_queue_with_no_enabled_layers_does_nothing() {
         let mut app = app_with_docs(vec![(vec!["#ff0000"], vec![false], vec![None])]);
         app.start_queue();
-        assert!(!app.queue_active);
-        assert!(app.queue.is_empty());
+        assert!(!app.queue.active);
+        assert!(app.queue.entries.is_empty());
     }
 
     #[test]
@@ -772,7 +843,7 @@ mod tests {
             index: 0,
             color: "#ff0000".into(),
         });
-        assert_eq!(app.queue[0].state, EntryState::PausedForPen);
+        assert_eq!(app.queue.entries[0].state, EntryState::PausedForPen);
         assert!(app.pen_change.is_some());
     }
 
@@ -784,12 +855,12 @@ mod tests {
             index: 0,
             color: "#ff0000".into(),
         });
-        assert_eq!(app.queue[0].state, EntryState::PausedForPen);
+        assert_eq!(app.queue.entries[0].state, EntryState::PausedForPen);
         app.on_event(Event::LayerStarted {
             index: 0,
             color: "#ff0000".into(),
         });
-        assert_eq!(app.queue[0].state, EntryState::Plotting);
+        assert_eq!(app.queue.entries[0].state, EntryState::Plotting);
     }
 
     #[test]
@@ -800,17 +871,17 @@ mod tests {
             vec![None, None],
         )]);
         app.start_queue();
-        assert_eq!(app.queue[0].state, EntryState::Plotting);
+        assert_eq!(app.queue.entries[0].state, EntryState::Plotting);
 
         app.on_event(Event::JobEnded {
             ok: true,
             message: "done".into(),
         });
 
-        assert_eq!(app.queue[0].state, EntryState::Done);
-        assert_eq!(app.queue[1].state, EntryState::Plotting);
-        assert_eq!(app.queue_pos, 1);
-        assert!(app.queue_active);
+        assert_eq!(app.queue.entries[0].state, EntryState::Done);
+        assert_eq!(app.queue.entries[1].state, EntryState::Plotting);
+        assert_eq!(app.queue.pos, 1);
+        assert!(app.queue.active);
     }
 
     #[test]
@@ -821,8 +892,8 @@ mod tests {
             ok: true,
             message: "done".into(),
         });
-        assert_eq!(app.queue[0].state, EntryState::Done);
-        assert!(!app.queue_active);
+        assert_eq!(app.queue.entries[0].state, EntryState::Done);
+        assert!(!app.queue.active);
     }
 
     #[test]
@@ -837,7 +908,7 @@ mod tests {
             ok: false,
             message: "aborted".into(),
         });
-        assert!(!app.queue_active);
+        assert!(!app.queue.active);
         assert!(!app.plotting);
     }
 
@@ -850,9 +921,9 @@ mod tests {
         )]);
         app.start_queue();
         app.skip_queue_entry(1);
-        assert_eq!(app.queue[1].state, EntryState::Skipped);
+        assert_eq!(app.queue.entries[1].state, EntryState::Skipped);
         // First entry still plotting.
-        assert_eq!(app.queue[0].state, EntryState::Plotting);
+        assert_eq!(app.queue.entries[0].state, EntryState::Plotting);
     }
 
     #[test]
@@ -865,7 +936,7 @@ mod tests {
         app.start_queue();
         // Entry 0 is Plotting, not Pending — skip should be a no-op.
         app.skip_queue_entry(0);
-        assert_eq!(app.queue[0].state, EntryState::Plotting);
+        assert_eq!(app.queue.entries[0].state, EntryState::Plotting);
     }
 
     #[test]
@@ -886,10 +957,10 @@ mod tests {
         });
 
         // Entry 1 was skipped, so entry 2 should now be plotting.
-        assert_eq!(app.queue[0].state, EntryState::Done);
-        assert_eq!(app.queue[1].state, EntryState::Skipped);
-        assert_eq!(app.queue[2].state, EntryState::Plotting);
-        assert_eq!(app.queue_pos, 2);
+        assert_eq!(app.queue.entries[0].state, EntryState::Done);
+        assert_eq!(app.queue.entries[1].state, EntryState::Skipped);
+        assert_eq!(app.queue.entries[2].state, EntryState::Plotting);
+        assert_eq!(app.queue.pos, 2);
     }
 
     #[test]
@@ -900,9 +971,9 @@ mod tests {
             vec![None, None],
         )]);
         app.start_queue();
-        assert!(app.queue_active);
+        assert!(app.queue.active);
         app.stop_queue();
-        assert!(!app.queue_active);
+        assert!(!app.queue.active);
         assert!(!app.plotting);
         assert!(app.pen_change.is_none());
     }

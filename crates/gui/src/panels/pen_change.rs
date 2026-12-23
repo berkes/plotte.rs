@@ -12,19 +12,17 @@ pub(crate) fn ui(app: &mut PlotterApp, ctx: &egui::Context) {
     let pen_name = pc.pen_name.clone();
 
     // Context about the current queue entry (issue #4).
-    let entry_info = if app.queue_active {
-        app.queue.get(app.queue_pos).and_then(|e| {
+    let entry_info = if app.queue.active {
+        app.queue.current().and_then(|e| {
             let doc = app.documents.get(e.doc)?;
             let art = doc.artwork.as_ref()?;
             let layer = art.layers.get(e.layer)?;
-            let pos = app.queue_pos + 1;
-            let total = app.queue.len();
             Some(format!(
                 "{} — layer {} ({}/{})",
                 doc.name(),
                 layer.color,
-                pos,
-                total
+                app.queue.pos + 1,
+                app.queue.entries.len()
             ))
         })
     } else {
