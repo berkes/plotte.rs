@@ -99,7 +99,11 @@ pub fn load_svg_str(text: &str, flatness_mm: f64, name: String) -> anyhow::Resul
         max_y = max_y.max(bb.bottom() as f64 / USER_UNITS_PER_MM);
         items.push((
             node.data().clone(),
-            to_affine(node.abs_transform()) * to_mm,
+            // Apply the transform in user units first, then scale to mm:
+            // (A * B) * p applies B first, so this is to_mm(T(p)). The
+            // reverse order would add the transform's translations (user
+            // units) as if they were already millimetres.
+            to_mm * to_affine(node.abs_transform()),
             element_color(node),
         ));
     });
@@ -580,6 +584,27 @@ mod tests {
         assert!((art.page_h - 297.0).abs() < 0.01, "page_h {}", art.page_h);
         assert!((art.max_x - 210.0).abs() < 0.01, "max_x {}", art.max_x);
         assert!((art.max_y - 297.0).abs() < 0.01, "max_y {}", art.max_y);
+    }
+
+    #[test]
+    fn group_translate_is_applied_in_user_units() {
+        // translate(10 20) on a px-authored viewBox: 10 px = 10 * 25.4/96
+        // mm, NOT 10 mm. Guards the to_mm * transform composition order.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+          <g transform="translate(10 20)">
+            <rect x="0" y="0" width="5" height="5" fill="none" stroke="#000000"/>
+          </g>
+        </svg>"##;
+        let art = load_svg_str(svg, 0.05, "t".into()).unwrap();
+        let mm = 10.0 / USER_UNITS_PER_MM;
+        let mm_y = 20.0 / USER_UNITS_PER_MM;
+        // Bbox (from abs_bounding_box) and polylines must agree and both
+        // reflect the translate in mm.
+        assert!((art.min_x - mm).abs() < 1e-6, "min_x {}", art.min_x);
+        assert!((art.min_y - mm_y).abs() < 1e-6, "min_y {}", art.min_y);
+        let first = art.layers[0].polylines[0][0];
+        assert!((first.x - mm).abs() < 1e-6, "first.x {}", first.x);
+        assert!((first.y - mm_y).abs() < 1e-6, "first.y {}", first.y);
     }
 
     #[test]
