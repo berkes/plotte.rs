@@ -2803,6 +2803,7 @@ dependencies = [
  "egui-phosphor",
  "egui_kittest",
  "env_logger",
+ "kurbo",
  "plotte-rs-config",
  "plotte-rs-grbl",
  "plotte-rs-svg2gcode",

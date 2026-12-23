@@ -1,37 +1,25 @@
-//! "Run" step: plot/pause/stop controls, progress, and G-code export.
-//! (The cross-document plot queue is issue #4 and will extend this panel.)
+//! "Run" step: plot/pause/stop controls, progress, queue view, and G-code
+//! export. The plot queue (issue #4) runs across all open documents'
+//! enabled layers, with per-entry status and skip.
 
 use eframe::egui;
 use grbl::Command;
 
-use crate::app::PlotterApp;
+use crate::app::{EntryState, PlotterApp};
 use crate::panels::color_label;
 
 pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
     egui::Grid::new("run").num_columns(2).show(ui, |ui| {
         ui.label("Job");
         ui.horizontal(|ui| {
-            let can_plot = app.has_artwork() && app.connected && !app.plotting;
+            let can_plot = app.has_artwork() && app.connected && !app.queue.active;
             if ui
                 .add_enabled(can_plot, egui::Button::new("Plot"))
                 .clicked()
             {
-                if let Some(job) = app.build_job() {
-                    if job.layers.is_empty() {
-                        app.log("No layers ticked -- nothing to plot.");
-                    } else {
-                        let n = job.total_lines();
-                        app.log(format!(
-                            "Starting plot: {} layer(s), {} lines.",
-                            job.layers.len(),
-                            n
-                        ));
-                        app.job_layers = app.selected_layers();
-                        app.machine.send(Command::SendJob(job));
-                    }
-                }
+                app.start_queue();
             }
-            if app.plotting {
+            if app.queue.active {
                 let (pause_label, cmd) = if app.paused {
                     ("Resume", Command::Resume)
                 } else {
@@ -42,9 +30,10 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
                 }
                 if ui.button("Stop").clicked() {
                     app.machine.send(Command::Stop);
+                    app.stop_queue();
                 }
             }
-            let can_save = app.has_artwork() && !app.plotting;
+            let can_save = app.has_artwork() && !app.queue.active;
             if ui
                 .add_enabled(can_save, egui::Button::new("Save G-code..."))
                 .clicked()
@@ -75,50 +64,79 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
         }
     }
 
-    // Flat list of all doc x layer combinations, with a per-entry state
-    // icon: done / doing / todo. (Progressive queue across documents is
-    // issue #4; for now only the active document plots.)
+    // Queue view: while a run is active, the live queue with per-entry
+    // status and skip buttons; otherwise a preview of what Plot would
+    // queue (all enabled layers across documents).
     ui.label(egui::RichText::new("Queue").heading());
-    let mut any = false;
+
+    let rows = app.queue_rows();
+    if rows.is_empty() {
+        ui.label("No layers yet - open an SVG first.");
+        return;
+    }
+
+    if app.queue.active {
+        let total = app.queue.entries.len();
+        let done = app.queue.settled_count();
+        ui.label(format!("Queue progress: {done}/{total} entries"));
+    }
+
+    let mut skip = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
-        // One grid for the whole queue: columns align across all rows, so a
-        // long filename widens the column uniformly instead of pushing
-        // only its own row sideways.
-        egui::Grid::new("queue_list").num_columns(4).show(ui, |ui| {
-            for (di, doc) in app.documents.iter().enumerate() {
-                let Some(art) = &doc.artwork else { continue };
-                for (li, layer) in art.layers.iter().enumerate() {
-                    any = true;
-                    let enabled = doc.layer_enabled.get(li).copied().unwrap_or(false);
-                    let (icon, icon_color) = if app.done.contains(&(di, li)) {
+        egui::Grid::new("queue_list").num_columns(5).show(ui, |ui| {
+            for row in &rows {
+                let (icon, icon_color) = match row.state {
+                    EntryState::Done => {
                         (egui_phosphor::regular::CHECK_CIRCLE, egui::Color32::GREEN)
-                    } else if app.doing == Some((di, li)) {
-                        (
-                            egui_phosphor::regular::SPINNER_GAP,
-                            egui::Color32::from_rgb(51, 154, 240),
-                        )
-                    } else {
-                        (
-                            egui_phosphor::regular::CIRCLE,
-                            ui.visuals().widgets.inactive.text_color(),
-                        )
-                    };
-                    let dim = ui.visuals().widgets.inactive.text_color();
-                    ui.colored_label(icon_color, icon);
-                    let name = doc.name();
-                    if enabled {
-                        ui.label(name);
-                    } else {
-                        ui.label(egui::RichText::new(name).color(dim));
                     }
-                    color_label(ui, &layer.color);
-                    ui.label(format!("{} paths", layer.polylines.len()));
-                    ui.end_row();
+                    EntryState::Plotting => (
+                        egui_phosphor::regular::SPINNER_GAP,
+                        egui::Color32::from_rgb(51, 154, 240),
+                    ),
+                    EntryState::PausedForPen => (
+                        egui_phosphor::regular::PAUSE_CIRCLE,
+                        egui::Color32::from_rgb(240, 173, 78),
+                    ),
+                    EntryState::Skipped => (
+                        egui_phosphor::regular::SKIP_FORWARD,
+                        ui.visuals().widgets.inactive.text_color(),
+                    ),
+                    EntryState::Pending => (
+                        egui_phosphor::regular::CIRCLE,
+                        ui.visuals().widgets.inactive.text_color(),
+                    ),
+                };
+                let dim = ui.visuals().widgets.inactive.text_color();
+                ui.colored_label(icon_color, icon);
+                let text = if row.state == EntryState::Skipped {
+                    egui::RichText::new(&row.doc_name).color(dim)
+                } else {
+                    egui::RichText::new(&row.doc_name)
+                };
+                ui.label(text);
+                color_label(ui, &row.color);
+                ui.label(format!("{} paths", row.n_paths));
+                // Skip button: only for Pending entries during an active run.
+                if app.queue.active && row.state == EntryState::Pending {
+                    if ui
+                        .add(
+                            egui::Label::new(egui_phosphor::regular::SKIP_FORWARD)
+                                .sense(egui::Sense::click()),
+                        )
+                        .on_hover_text("Skip this entry")
+                        .clicked()
+                    {
+                        skip = Some(row.index);
+                    }
+                } else {
+                    ui.label("");
                 }
-            }
-            if !any {
-                ui.label("No layers yet - open an SVG first.");
+                ui.end_row();
             }
         });
     });
+
+    if let Some(qi) = skip {
+        app.skip_queue_entry(qi);
+    }
 }
