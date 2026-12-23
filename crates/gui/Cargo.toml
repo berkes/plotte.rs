@@ -29,3 +29,4 @@ rfd = "0.15"
 
 [dev-dependencies]
 egui_kittest = "0.31"
+kurbo = { workspace = true }
