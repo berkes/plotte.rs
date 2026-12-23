@@ -367,6 +367,7 @@ fn canvas_ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
         ui.add_sized(
             [160.0, 22.0],
             egui::Slider::new(&mut app.sim_progress, 0.0..=1.0)
+                .show_value(false)
                 .clamping(egui::SliderClamping::Always),
         );
         egui::ComboBox::from_id_salt("sim_speed")
