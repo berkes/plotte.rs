@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod panels;
+pub(crate) mod session;
 pub mod shell;
 pub mod theme;
 pub mod util;

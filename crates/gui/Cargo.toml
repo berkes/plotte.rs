@@ -25,6 +25,7 @@ egui-phosphor = "0.9"
 crossbeam-channel = { workspace = true }
 anyhow = { workspace = true }
 env_logger = { workspace = true }
+jiff = { workspace = true }
 rfd = "0.15"
 
 [dev-dependencies]
