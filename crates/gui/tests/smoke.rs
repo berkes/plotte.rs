@@ -40,3 +40,24 @@ fn smoke_shell_renders_app_name_and_sidebar() {
         );
     }
 }
+
+#[test]
+fn session_panel_offers_log_export() {
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        PlotterApp::new(),
+    );
+    harness.run_steps(5);
+
+    harness.get_by_label_contains("Session & log").click();
+    harness.run_steps(2);
+
+    assert!(
+        harness.query_by_label("Save log...").is_some(),
+        "Session panel should offer log export"
+    );
+}

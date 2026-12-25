@@ -9,8 +9,10 @@ use config::{JobSettings, MachineCaps};
 use crossbeam_channel::{unbounded, Receiver};
 use eframe::egui;
 use grbl::{Command, Event, LayerJob, MachineHandle, PlotJob};
+use jiff::Timestamp;
 use svg2gcode::{self, Artwork};
 
+use crate::session;
 use crate::shell::{self, Step};
 use crate::util::{load_last_dir, state_file, LoadResult};
 
@@ -219,8 +221,9 @@ impl PlotterApp {
 
     pub(crate) fn log(&mut self, text: impl Into<String>) {
         let text = text.into();
-        println!("{text}");
-        self.console.push_back(text);
+        let entry = session::format_log_entry(Timestamp::now(), &text);
+        println!("{entry}");
+        self.console.push_back(entry);
         while self.console.len() > 1000 {
             self.console.pop_front();
         }
@@ -727,6 +730,22 @@ mod tests {
             });
         }
         app
+    }
+
+    #[test]
+    fn log_adds_rfc3339_timestamp() {
+        let mut app = PlotterApp::new();
+        app.log("hello");
+
+        let entry = app.console.back().expect("log entry");
+        let (timestamp, message) = entry
+            .strip_prefix('[')
+            .and_then(|entry| entry.split_once("] "))
+            .expect("timestamped log entry");
+        assert_eq!(message, "hello");
+        timestamp
+            .parse::<jiff::Timestamp>()
+            .expect("RFC 3339 timestamp");
     }
 
     #[test]
