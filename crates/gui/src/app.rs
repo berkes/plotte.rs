@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
-use config::logging::{self, Timestamp};
+use config::logging;
 use config::{JobSettings, MachineCaps};
 use crossbeam_channel::{unbounded, Receiver};
 use eframe::egui;
@@ -199,11 +199,11 @@ impl PlotterApp {
     }
 
     pub fn start_logging(&mut self) {
-        self.logger = logging::PlotLogger::new(&self.settings);
-        let path = self.logger.path().map(|path| path.to_path_buf());
-        if let Some(path) = path {
-            self.log(format!("Logging to {}", path.display()));
-        }
+        self.start_logging_with_clock(logging::system_now);
+    }
+
+    pub(crate) fn start_logging_with_clock(&mut self, clock: logging::Clock) {
+        self.logger = logging::PlotLogger::with_clock(&self.settings, clock);
     }
 
     /// A file dialog that starts in the last-used directory (if known).
@@ -230,7 +230,7 @@ impl PlotterApp {
 
     pub(crate) fn log(&mut self, text: impl Into<String>) {
         let text = text.into();
-        let entry = logging::format_log_entry(Timestamp::now(), &text);
+        let entry = self.logger.entry(&text);
         println!("{entry}");
         if let Err(error) = self.logger.write(&entry) {
             eprintln!("Failed to write log entry: {error}");
@@ -758,24 +758,6 @@ mod tests {
         timestamp
             .parse::<config::logging::Timestamp>()
             .expect("RFC 3339 timestamp");
-    }
-
-    #[test]
-    fn log_writes_to_started_run_file() {
-        let mut app = PlotterApp::new();
-        let dir = std::env::temp_dir().join(format!("plotte-rs-app-log-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        app.settings.logging_enabled = true;
-        app.settings.log_dir = Some(dir.clone());
-
-        app.start_logging();
-        app.log("hello");
-
-        let path = app.logger.path().expect("log path").to_path_buf();
-        let contents = std::fs::read_to_string(path).expect("read run log");
-        assert!(contents.contains("Logging to "));
-        assert!(contents.ends_with("] hello\n"));
-        std::fs::remove_dir_all(dir).expect("remove test log dir");
     }
 
     #[test]

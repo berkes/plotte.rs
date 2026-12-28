@@ -6,7 +6,13 @@ use std::path::{Path, PathBuf};
 use crate::JobSettings;
 pub use jiff::Timestamp;
 
-pub fn format_log_entry(timestamp: Timestamp, text: &str) -> String {
+pub type Clock = fn() -> Timestamp;
+
+pub fn system_now() -> Timestamp {
+    Timestamp::now()
+}
+
+fn format_log_entry(timestamp: Timestamp, text: &str) -> String {
     format!("[{}] {text}", timestamp.strftime("%Y-%m-%dT%H:%M:%SZ"))
 }
 
@@ -46,26 +52,52 @@ fn default_log_dir() -> Option<PathBuf> {
     )
 }
 
-#[derive(Default)]
 pub struct PlotLogger {
     file: Option<File>,
     path: Option<PathBuf>,
+    clock: Clock,
+}
+
+impl Default for PlotLogger {
+    fn default() -> Self {
+        Self {
+            file: None,
+            path: None,
+            clock: system_now,
+        }
+    }
 }
 
 impl PlotLogger {
     pub fn new(settings: &JobSettings) -> Self {
+        Self::with_clock(settings, system_now)
+    }
+
+    pub fn with_clock(settings: &JobSettings, clock: Clock) -> Self {
         if !settings.logging_enabled {
-            return Self::default();
+            return Self {
+                clock,
+                ..Self::default()
+            };
         }
         let Some(dir) = settings.log_dir.clone().or_else(default_log_dir) else {
             eprintln!("Logging is enabled but no log directory is available");
-            return Self::default();
+            return Self {
+                clock,
+                ..Self::default()
+            };
         };
-        match Self::create(&dir, Timestamp::now()) {
-            Ok(logger) => logger,
+        match Self::create(&dir, clock()) {
+            Ok(mut logger) => {
+                logger.clock = clock;
+                logger
+            }
             Err(error) => {
                 eprintln!("Failed to create log file in {}: {error:#}", dir.display());
-                Self::default()
+                Self {
+                    clock,
+                    ..Self::default()
+                }
             }
         }
     }
@@ -77,11 +109,16 @@ impl PlotLogger {
         Ok(Self {
             file: Some(file),
             path: Some(path),
+            clock: system_now,
         })
     }
 
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
+    }
+
+    pub fn entry(&self, text: &str) -> String {
+        format_log_entry((self.clock)(), text)
     }
 
     pub fn write(&mut self, entry: &str) -> std::io::Result<()> {

@@ -1,0 +1,7 @@
+[2000-01-01T00:00:00Z] Loading <SVG> (quality 0.05 mm)...
+[2000-01-01T00:00:00Z] Loaded line.svg (1 color(s), 1 path(s)).
+[2000-01-01T00:00:00Z] Starting queue: 1 entry.
+[2000-01-01T00:00:00Z] Queue [1/1]: doc 0 layer 0 ({line_count} lines).
+[2000-01-01T00:00:00Z] >> plotting: #ff0000
+[2000-01-01T00:00:00Z] >> job ended (ok): done
+[2000-01-01T00:00:00Z] Queue complete.
