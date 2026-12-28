@@ -57,6 +57,31 @@ The original python version can be found under `./python`.
 `Save G-code...` exports the whole job (with `M0` pauses between
 colors) for use with UGS, CNCjs, or any other sender.
 
+## Logging
+
+At startup the GUI writes a live log to a new file named with its UTC
+start timestamp, including microseconds (for example
+`plot-20261228-121755.123456.log`). Log entries also have RFC 3339 UTC
+timestamps.
+
+Default directories:
+
+- Linux: `$XDG_STATE_HOME/plotte.rs/logs`, or
+  `~/.local/state/plotte.rs/logs` when `XDG_STATE_HOME` is unset.
+- macOS: `~/Library/Logs/plotte.rs`.
+- Windows: `%LOCALAPPDATA%\plotte.rs\logs`.
+
+Logging is enabled by default. These options are available only in the
+settings TOML, not in the UI:
+
+```toml
+logging_enabled = true
+# log_dir = "/absolute/path/to/logs"
+```
+
+`log_dir` overrides the default directory. Changes apply at the next
+startup, and saving settings from the UI preserves both options.
+
 ## Speed
 
 Streaming uses GRBL's character-counting protocol (the controller's

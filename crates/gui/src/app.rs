@@ -152,6 +152,7 @@ pub struct PlotterApp {
     pub(crate) last_dir: Option<PathBuf>,
 
     pub(crate) console: VecDeque<String>,
+    logger: session::PlotLogger,
     pub(crate) progress: (usize, usize),
     pub(crate) status: Option<String>,
     pub(crate) pen_change: Option<PenChange>,
@@ -187,6 +188,7 @@ impl PlotterApp {
             settings: JobSettings::load_or_default(),
             last_dir: load_last_dir(),
             console: VecDeque::new(),
+            logger: session::PlotLogger::default(),
             progress: (0, 1),
             status: None,
             pen_change: None,
@@ -194,6 +196,14 @@ impl PlotterApp {
             queue: PlotQueue::default(),
             step: Step::Documents,
             steps_collapsed: false,
+        }
+    }
+
+    pub fn start_logging(&mut self) {
+        self.logger = session::PlotLogger::new(&self.settings);
+        let path = self.logger.path().map(|path| path.to_path_buf());
+        if let Some(path) = path {
+            self.log(format!("Logging to {}", path.display()));
         }
     }
 
@@ -223,6 +233,9 @@ impl PlotterApp {
         let text = text.into();
         let entry = session::format_log_entry(Timestamp::now(), &text);
         println!("{entry}");
+        if let Err(error) = self.logger.write(&entry) {
+            eprintln!("Failed to write log entry: {error}");
+        }
         self.console.push_back(entry);
         while self.console.len() > 1000 {
             self.console.pop_front();
@@ -746,6 +759,24 @@ mod tests {
         timestamp
             .parse::<jiff::Timestamp>()
             .expect("RFC 3339 timestamp");
+    }
+
+    #[test]
+    fn log_writes_to_started_run_file() {
+        let mut app = PlotterApp::new();
+        let dir = std::env::temp_dir().join(format!("plotte-rs-app-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        app.settings.logging_enabled = true;
+        app.settings.log_dir = Some(dir.clone());
+
+        app.start_logging();
+        app.log("hello");
+
+        let path = app.logger.path().expect("log path").to_path_buf();
+        let contents = std::fs::read_to_string(path).expect("read run log");
+        assert!(contents.contains("Logging to "));
+        assert!(contents.ends_with("] hello\n"));
+        std::fs::remove_dir_all(dir).expect("remove test log dir");
     }
 
     #[test]

@@ -1,6 +1,9 @@
-use std::collections::VecDeque;
-use std::path::Path;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
+use config::JobSettings;
 use jiff::Timestamp;
 
 pub(crate) fn format_log_entry(timestamp: Timestamp, text: &str) -> String {
@@ -8,52 +11,183 @@ pub(crate) fn format_log_entry(timestamp: Timestamp, text: &str) -> String {
 }
 
 pub(crate) fn log_file_name(timestamp: Timestamp) -> String {
-    format!("plot-{}.log", timestamp.strftime("%Y%m%d-%H%M%S"))
+    format!("plot-{}.log", timestamp.strftime("%Y%m%d-%H%M%S%.6f"))
 }
 
-pub(crate) fn write_log(path: &Path, console: &VecDeque<String>) -> anyhow::Result<usize> {
-    let mut output = String::new();
-    for entry in console {
-        output.push_str(entry);
-        output.push('\n');
+fn default_log_dir_for(
+    os: &str,
+    xdg_state_home: Option<OsString>,
+    home: Option<OsString>,
+    local_app_data: Option<OsString>,
+) -> Option<PathBuf> {
+    match os {
+        "macos" => home.map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Logs")
+                .join("plotte.rs")
+        }),
+        "windows" => local_app_data.map(|dir| PathBuf::from(dir).join("plotte.rs").join("logs")),
+        _ => {
+            let state = xdg_state_home
+                .map(PathBuf::from)
+                .or_else(|| home.map(|home| PathBuf::from(home).join(".local").join("state")))?;
+            Some(state.join("plotte.rs").join("logs"))
+        }
     }
-    std::fs::write(path, output)?;
-    Ok(console.len())
+}
+
+fn default_log_dir() -> Option<PathBuf> {
+    default_log_dir_for(
+        std::env::consts::OS,
+        std::env::var_os("XDG_STATE_HOME"),
+        std::env::var_os("HOME"),
+        std::env::var_os("LOCALAPPDATA"),
+    )
+}
+
+#[derive(Default)]
+pub(crate) struct PlotLogger {
+    file: Option<File>,
+    path: Option<PathBuf>,
+}
+
+impl PlotLogger {
+    pub(crate) fn new(settings: &JobSettings) -> Self {
+        if !settings.logging_enabled {
+            return Self::default();
+        }
+        let Some(dir) = settings.log_dir.clone().or_else(default_log_dir) else {
+            eprintln!("Logging is enabled but no log directory is available");
+            return Self::default();
+        };
+        match Self::create(&dir, Timestamp::now()) {
+            Ok(logger) => logger,
+            Err(error) => {
+                eprintln!("Failed to create log file in {}: {error:#}", dir.display());
+                Self::default()
+            }
+        }
+    }
+
+    fn create(dir: &Path, started: Timestamp) -> anyhow::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let path = dir.join(log_file_name(started));
+        let file = File::create(&path)?;
+        Ok(Self {
+            file: Some(file),
+            path: Some(path),
+        })
+    }
+
+    pub(crate) fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub(crate) fn write(&mut self, entry: &str) -> std::io::Result<()> {
+        if let Some(file) = &mut self.file {
+            writeln!(file, "{entry}")?;
+            file.flush()?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn log_file_name_uses_utc_timestamp() {
-        assert_eq!(
-            log_file_name(Timestamp::UNIX_EPOCH),
-            "plot-19700101-000000.log"
-        );
-        assert_eq!(
-            log_file_name(Timestamp::from_second(946_684_800).expect("timestamp")),
-            "plot-20000101-000000.log"
-        );
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("plotte-rs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
     }
 
     #[test]
-    fn write_log_preserves_entries_in_order() {
-        let console = std::collections::VecDeque::from([
-            "[1970-01-01T00:00:00Z] first".to_string(),
-            "[1970-01-01T00:00:01Z] second".to_string(),
-        ]);
-        let path =
-            std::env::temp_dir().join(format!("plotte-rs-log-export-{}.log", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-
-        let written = write_log(&path, &console).expect("write log");
-
-        assert_eq!(written, 2);
+    fn log_file_name_uses_utc_timestamp_with_microseconds() {
         assert_eq!(
-            std::fs::read_to_string(&path).expect("read log"),
-            "[1970-01-01T00:00:00Z] first\n[1970-01-01T00:00:01Z] second\n"
+            log_file_name(Timestamp::UNIX_EPOCH),
+            "plot-19700101-000000.000000.log"
         );
-        std::fs::remove_file(path).expect("remove test log");
+        let timestamp = "2000-01-01T00:00:00.123456Z"
+            .parse::<Timestamp>()
+            .expect("timestamp");
+        assert_eq!(log_file_name(timestamp), "plot-20000101-000000.123456.log");
+    }
+
+    #[test]
+    fn default_log_dir_uses_os_standard_locations() {
+        let os = |value: &str| Some(std::ffi::OsString::from(value));
+
+        assert_eq!(
+            default_log_dir_for("linux", os("/xdg/state"), os("/home/me"), None),
+            Some(std::path::PathBuf::from("/xdg/state/plotte.rs/logs"))
+        );
+        assert_eq!(
+            default_log_dir_for("linux", None, os("/home/me"), None),
+            Some(std::path::PathBuf::from(
+                "/home/me/.local/state/plotte.rs/logs"
+            ))
+        );
+        assert_eq!(
+            default_log_dir_for("macos", None, os("/Users/me"), None),
+            Some(std::path::PathBuf::from("/Users/me/Library/Logs/plotte.rs"))
+        );
+        assert_eq!(
+            default_log_dir_for("windows", None, None, os(r"C:\Users\me\AppData\Local")),
+            Some(
+                std::path::PathBuf::from(r"C:\Users\me\AppData\Local")
+                    .join("plotte.rs")
+                    .join("logs")
+            )
+        );
+        assert_eq!(default_log_dir_for("linux", None, None, None), None);
+    }
+
+    #[test]
+    fn logger_writes_entries_to_run_file() {
+        let dir = test_dir("logger");
+        let started = "2000-01-01T00:00:00.123456Z"
+            .parse::<Timestamp>()
+            .expect("timestamp");
+        let mut logger = PlotLogger::create(&dir, started).expect("create logger");
+        let path = logger.path().expect("log path").to_path_buf();
+
+        logger.write("first").expect("write first entry");
+        logger.write("second").expect("write second entry");
+
+        assert_eq!(path, dir.join(log_file_name(started)));
+        assert_eq!(
+            std::fs::read_to_string(path).expect("read log"),
+            "first\nsecond\n"
+        );
+        std::fs::remove_dir_all(dir).expect("remove test log dir");
+    }
+
+    #[test]
+    fn logger_honors_logging_config() {
+        let dir = test_dir("configured-logger");
+        let settings = config::JobSettings {
+            logging_enabled: true,
+            log_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        let logger = PlotLogger::new(&settings);
+        let path = logger.path().expect("enabled log path").to_path_buf();
+        assert_eq!(path.parent(), Some(dir.as_path()));
+        assert!(path.exists());
+        drop(logger);
+
+        let disabled_dir = test_dir("disabled-logger");
+        let disabled = config::JobSettings {
+            logging_enabled: false,
+            log_dir: Some(disabled_dir.clone()),
+            ..Default::default()
+        };
+        let logger = PlotLogger::new(&disabled);
+        assert!(logger.path().is_none());
+        assert!(!disabled_dir.exists());
+
+        std::fs::remove_dir_all(dir).expect("remove test log dir");
     }
 }
