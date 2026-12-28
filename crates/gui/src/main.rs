@@ -7,6 +7,8 @@ use gui::{app::PlotterApp, theme};
 
 fn main() -> eframe::Result<()> {
     env_logger::init();
+    let mut app = PlotterApp::new();
+    app.start_logging();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 820.0])
@@ -16,10 +18,10 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "plotter-gui",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             theme::install_theme(&cc.egui_ctx);
             theme::install_icons(&cc.egui_ctx);
-            Ok(Box::new(PlotterApp::new()))
+            Ok(Box::new(app))
         }),
     )
 }

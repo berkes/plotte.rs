@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
+use config::logging;
 use config::{JobSettings, MachineCaps};
 use crossbeam_channel::{unbounded, Receiver};
 use eframe::egui;
@@ -150,6 +151,7 @@ pub struct PlotterApp {
     pub(crate) last_dir: Option<PathBuf>,
 
     pub(crate) console: VecDeque<String>,
+    logger: logging::PlotLogger,
     pub(crate) progress: (usize, usize),
     pub(crate) status: Option<String>,
     pub(crate) pen_change: Option<PenChange>,
@@ -166,6 +168,10 @@ pub struct PlotterApp {
 
 impl PlotterApp {
     pub fn new() -> Self {
+        Self::with_settings(JobSettings::load_or_default())
+    }
+
+    pub fn with_settings(settings: JobSettings) -> Self {
         Self {
             machine: MachineHandle::spawn(),
             ports: grbl::list_serial_ports(),
@@ -182,9 +188,10 @@ impl PlotterApp {
             sim_speed: 1.0,
             oob_logged: None,
             pens: Vec::new(),
-            settings: JobSettings::load_or_default(),
+            settings,
             last_dir: load_last_dir(),
             console: VecDeque::new(),
+            logger: logging::PlotLogger::default(),
             progress: (0, 1),
             status: None,
             pen_change: None,
@@ -193,6 +200,14 @@ impl PlotterApp {
             step: Step::Documents,
             steps_collapsed: false,
         }
+    }
+
+    pub fn start_logging(&mut self) {
+        self.start_logging_with_clock(logging::system_now);
+    }
+
+    pub fn start_logging_with_clock(&mut self, clock: logging::Clock) {
+        self.logger = logging::PlotLogger::with_clock(&self.settings, clock);
     }
 
     /// A file dialog that starts in the last-used directory (if known).
@@ -219,14 +234,18 @@ impl PlotterApp {
 
     pub(crate) fn log(&mut self, text: impl Into<String>) {
         let text = text.into();
-        println!("{text}");
-        self.console.push_back(text);
+        let entry = self.logger.entry(&text);
+        println!("{entry}");
+        if let Err(error) = self.logger.write(&entry) {
+            eprintln!("Failed to write log entry: {error}");
+        }
+        self.console.push_back(entry);
         while self.console.len() > 1000 {
             self.console.pop_front();
         }
     }
 
-    pub(crate) fn on_event(&mut self, ev: Event) {
+    pub fn on_event(&mut self, ev: Event) {
         match ev {
             Event::Connected { port, banner } => {
                 self.connected = true;
@@ -341,7 +360,7 @@ impl PlotterApp {
         self.documents.get(self.active)
     }
 
-    pub(crate) fn has_artwork(&self) -> bool {
+    pub fn has_artwork(&self) -> bool {
         self.active_document().is_some_and(|d| d.artwork.is_some())
     }
 
@@ -365,7 +384,7 @@ impl PlotterApp {
     }
 
     /// Open an SVG as a new document in the session and make it active.
-    pub(crate) fn open_svg(&mut self, path: PathBuf) {
+    pub fn open_svg(&mut self, path: PathBuf) {
         let rx = self.spawn_loader(&path);
         self.documents.push(Document {
             path,
@@ -408,7 +427,7 @@ impl PlotterApp {
         }
     }
 
-    pub(crate) fn poll_loader(&mut self) {
+    pub fn poll_loader(&mut self) {
         let pens = self.pens.clone();
         let mut logs = Vec::new();
         for doc in &mut self.documents {
@@ -516,7 +535,7 @@ impl PlotterApp {
     }
 
     /// Build a single-layer PlotJob for one queue entry.
-    pub(crate) fn build_layer_job(&self, doc_i: usize, layer_i: usize) -> Option<PlotJob> {
+    pub fn build_layer_job(&self, doc_i: usize, layer_i: usize) -> Option<PlotJob> {
         let doc = self.documents.get(doc_i)?;
         let art = doc.artwork.as_ref()?;
         let layer = art.layers.get(layer_i)?;
@@ -571,7 +590,7 @@ impl PlotterApp {
     }
 
     /// Build the queue from all documents and start plotting (issue #4).
-    pub(crate) fn start_queue(&mut self) {
+    pub fn start_queue(&mut self) {
         self.queue = PlotQueue {
             entries: self.build_queue(),
             pos: 0,
@@ -727,6 +746,22 @@ mod tests {
             });
         }
         app
+    }
+
+    #[test]
+    fn log_adds_rfc3339_timestamp() {
+        let mut app = PlotterApp::new();
+        app.log("hello");
+
+        let entry = app.console.back().expect("log entry");
+        let (timestamp, message) = entry
+            .strip_prefix('[')
+            .and_then(|entry| entry.split_once("] "))
+            .expect("timestamped log entry");
+        assert_eq!(message, "hello");
+        timestamp
+            .parse::<config::logging::Timestamp>()
+            .expect("RFC 3339 timestamp");
     }
 
     #[test]

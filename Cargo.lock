@@ -2778,6 +2778,7 @@ name = "plotte-rs-config"
 version = "0.2.9"
 dependencies = [
  "anyhow",
+ "jiff",
  "serde",
  "toml",
 ]

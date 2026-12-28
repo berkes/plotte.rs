@@ -1,6 +1,6 @@
-//! "Session & log" step: saving/loading plot settings. (Full session
-//! save/load and log export are issue #6 and will extend this panel;
-//! the console log itself is the always-visible bottom panel.)
+//! "Session & log" step: saving/loading plot settings. Logging is
+//! configured through TOML and written automatically. Full session
+//! save/load remains issue #6.
 
 use config::JobSettings;
 use eframe::egui;
