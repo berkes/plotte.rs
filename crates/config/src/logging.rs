@@ -3,14 +3,14 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use config::JobSettings;
-use jiff::Timestamp;
+use crate::JobSettings;
+pub use jiff::Timestamp;
 
-pub(crate) fn format_log_entry(timestamp: Timestamp, text: &str) -> String {
+pub fn format_log_entry(timestamp: Timestamp, text: &str) -> String {
     format!("[{}] {text}", timestamp.strftime("%Y-%m-%dT%H:%M:%SZ"))
 }
 
-pub(crate) fn log_file_name(timestamp: Timestamp) -> String {
+fn log_file_name(timestamp: Timestamp) -> String {
     format!("plot-{}.log", timestamp.strftime("%Y%m%d-%H%M%S%.6f"))
 }
 
@@ -47,13 +47,13 @@ fn default_log_dir() -> Option<PathBuf> {
 }
 
 #[derive(Default)]
-pub(crate) struct PlotLogger {
+pub struct PlotLogger {
     file: Option<File>,
     path: Option<PathBuf>,
 }
 
 impl PlotLogger {
-    pub(crate) fn new(settings: &JobSettings) -> Self {
+    pub fn new(settings: &JobSettings) -> Self {
         if !settings.logging_enabled {
             return Self::default();
         }
@@ -80,11 +80,11 @@ impl PlotLogger {
         })
     }
 
-    pub(crate) fn path(&self) -> Option<&Path> {
+    pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
 
-    pub(crate) fn write(&mut self, entry: &str) -> std::io::Result<()> {
+    pub fn write(&mut self, entry: &str) -> std::io::Result<()> {
         if let Some(file) = &mut self.file {
             writeln!(file, "{entry}")?;
             file.flush()?;
@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn logger_honors_logging_config() {
         let dir = test_dir("configured-logger");
-        let settings = config::JobSettings {
+        let settings = crate::JobSettings {
             logging_enabled: true,
             log_dir: Some(dir.clone()),
             ..Default::default()
@@ -179,7 +179,7 @@ mod tests {
         drop(logger);
 
         let disabled_dir = test_dir("disabled-logger");
-        let disabled = config::JobSettings {
+        let disabled = crate::JobSettings {
             logging_enabled: false,
             log_dir: Some(disabled_dir.clone()),
             ..Default::default()

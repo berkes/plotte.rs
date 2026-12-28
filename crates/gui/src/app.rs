@@ -5,14 +5,13 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
+use config::logging::{self, Timestamp};
 use config::{JobSettings, MachineCaps};
 use crossbeam_channel::{unbounded, Receiver};
 use eframe::egui;
 use grbl::{Command, Event, LayerJob, MachineHandle, PlotJob};
-use jiff::Timestamp;
 use svg2gcode::{self, Artwork};
 
-use crate::session;
 use crate::shell::{self, Step};
 use crate::util::{load_last_dir, state_file, LoadResult};
 
@@ -152,7 +151,7 @@ pub struct PlotterApp {
     pub(crate) last_dir: Option<PathBuf>,
 
     pub(crate) console: VecDeque<String>,
-    logger: session::PlotLogger,
+    logger: logging::PlotLogger,
     pub(crate) progress: (usize, usize),
     pub(crate) status: Option<String>,
     pub(crate) pen_change: Option<PenChange>,
@@ -188,7 +187,7 @@ impl PlotterApp {
             settings: JobSettings::load_or_default(),
             last_dir: load_last_dir(),
             console: VecDeque::new(),
-            logger: session::PlotLogger::default(),
+            logger: logging::PlotLogger::default(),
             progress: (0, 1),
             status: None,
             pen_change: None,
@@ -200,7 +199,7 @@ impl PlotterApp {
     }
 
     pub fn start_logging(&mut self) {
-        self.logger = session::PlotLogger::new(&self.settings);
+        self.logger = logging::PlotLogger::new(&self.settings);
         let path = self.logger.path().map(|path| path.to_path_buf());
         if let Some(path) = path {
             self.log(format!("Logging to {}", path.display()));
@@ -231,7 +230,7 @@ impl PlotterApp {
 
     pub(crate) fn log(&mut self, text: impl Into<String>) {
         let text = text.into();
-        let entry = session::format_log_entry(Timestamp::now(), &text);
+        let entry = logging::format_log_entry(Timestamp::now(), &text);
         println!("{entry}");
         if let Err(error) = self.logger.write(&entry) {
             eprintln!("Failed to write log entry: {error}");
@@ -757,7 +756,7 @@ mod tests {
             .expect("timestamped log entry");
         assert_eq!(message, "hello");
         timestamp
-            .parse::<jiff::Timestamp>()
+            .parse::<config::logging::Timestamp>()
             .expect("RFC 3339 timestamp");
     }
 

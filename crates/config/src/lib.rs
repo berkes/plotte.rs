@@ -5,6 +5,8 @@
 //! the board (domain: printer interaction), `JobSettings` is user
 //! state persisted to disk (domain: conversion config).
 
+pub mod logging;
+
 use serde::{Deserialize, Serialize};
 
 /// GRBL firmware settings that matter for plotting, read via `$$`.
