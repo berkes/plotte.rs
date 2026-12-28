@@ -105,6 +105,14 @@ pub struct JobSettings {
     pub flatness_mm: f64,
     /// RDP merge tolerance in machine mm (0 = off). Auto-derived if absent.
     pub simplify_mm: Option<f64>,
+    #[serde(default = "default_logging_enabled")]
+    pub logging_enabled: bool,
+    #[serde(default)]
+    pub log_dir: Option<std::path::PathBuf>,
+}
+
+fn default_logging_enabled() -> bool {
+    true
 }
 
 impl Default for JobSettings {
@@ -122,6 +130,8 @@ impl Default for JobSettings {
             use_rapids: true,
             flatness_mm: 0.05,
             simplify_mm: None,
+            logging_enabled: true,
+            log_dir: None,
         }
     }
 }
@@ -230,6 +240,39 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(s.park_position(), (292.0, -415.0));
+    }
+
+    #[test]
+    fn logging_options_survive_settings_save() {
+        let settings = JobSettings {
+            logging_enabled: false,
+            log_dir: Some(std::path::PathBuf::from("/tmp/plotte-logs")),
+            ..Default::default()
+        };
+        let path =
+            std::env::temp_dir().join(format!("plotte-rs-settings-{}.toml", std::process::id()));
+
+        settings.save(&path).expect("save settings");
+        let loaded = JobSettings::load(&path).expect("load settings");
+
+        assert!(!loaded.logging_enabled);
+        assert_eq!(loaded.log_dir, settings.log_dir);
+        std::fs::remove_file(path).expect("remove test settings");
+    }
+
+    #[test]
+    fn settings_without_logging_options_use_defaults() {
+        let current = toml::to_string_pretty(&JobSettings::default()).expect("serialize settings");
+        let older = current
+            .lines()
+            .filter(|line| !line.starts_with("logging_enabled") && !line.starts_with("log_dir"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let loaded: JobSettings = toml::from_str(&older).expect("load older settings");
+
+        assert!(loaded.logging_enabled);
+        assert_eq!(loaded.log_dir, None);
     }
 
     #[test]
