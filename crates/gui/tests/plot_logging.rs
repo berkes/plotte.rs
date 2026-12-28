@@ -1,10 +1,29 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use config::logging::Timestamp;
 use grbl::Event;
+use gui::app::PlotterApp;
 
-use crate::app::PlotterApp;
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("plotte-rs-plot-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 fn fixed_now() -> Timestamp {
     "2000-01-01T00:00:00.123456Z"
@@ -16,25 +35,19 @@ fn wait_for_artwork(app: &mut PlotterApp) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !app.has_artwork() {
         app.poll_loader();
-        assert!(
-            Instant::now() < deadline,
-            "SVG load timed out: {:?}",
-            app.console
-        );
+        assert!(Instant::now() < deadline, "SVG load timed out");
         std::thread::sleep(Duration::from_millis(10));
     }
 }
 
 #[test]
 fn plot_run_writes_expected_log_snapshot() {
-    let dir = std::env::temp_dir().join(format!("plotte-rs-plot-log-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let mut app = PlotterApp::new();
-    app.settings = config::JobSettings {
+    let dir = TestDir::new();
+    let mut app = PlotterApp::with_settings(config::JobSettings {
         logging_enabled: true,
-        log_dir: Some(dir.clone()),
+        log_dir: Some(dir.path().to_path_buf()),
         ..Default::default()
-    };
+    });
     app.start_logging_with_clock(fixed_now);
 
     let svg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -58,7 +71,7 @@ fn plot_run_writes_expected_log_snapshot() {
         message: "done".into(),
     });
 
-    let files = std::fs::read_dir(&dir)
+    let files = std::fs::read_dir(dir.path())
         .expect("read log directory")
         .map(|entry| entry.expect("log directory entry").path())
         .collect::<Vec<_>>();
@@ -73,9 +86,7 @@ fn plot_run_writes_expected_log_snapshot() {
     let actual = std::fs::read_to_string(path)
         .expect("read plot log")
         .replace(&svg_display, "<SVG>");
-    let expected = include_str!("../tests/snapshots/plot_log.snapshot")
+    let expected = include_str!("snapshots/plot_log.snapshot")
         .replace("{line_count}", &line_count.to_string());
     assert_eq!(actual, expected);
-
-    std::fs::remove_dir_all(dir).expect("remove test log dir");
 }

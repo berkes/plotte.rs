@@ -168,6 +168,10 @@ pub struct PlotterApp {
 
 impl PlotterApp {
     pub fn new() -> Self {
+        Self::with_settings(JobSettings::load_or_default())
+    }
+
+    pub fn with_settings(settings: JobSettings) -> Self {
         Self {
             machine: MachineHandle::spawn(),
             ports: grbl::list_serial_ports(),
@@ -184,7 +188,7 @@ impl PlotterApp {
             sim_speed: 1.0,
             oob_logged: None,
             pens: Vec::new(),
-            settings: JobSettings::load_or_default(),
+            settings,
             last_dir: load_last_dir(),
             console: VecDeque::new(),
             logger: logging::PlotLogger::default(),
@@ -202,7 +206,7 @@ impl PlotterApp {
         self.start_logging_with_clock(logging::system_now);
     }
 
-    pub(crate) fn start_logging_with_clock(&mut self, clock: logging::Clock) {
+    pub fn start_logging_with_clock(&mut self, clock: logging::Clock) {
         self.logger = logging::PlotLogger::with_clock(&self.settings, clock);
     }
 
@@ -241,7 +245,7 @@ impl PlotterApp {
         }
     }
 
-    pub(crate) fn on_event(&mut self, ev: Event) {
+    pub fn on_event(&mut self, ev: Event) {
         match ev {
             Event::Connected { port, banner } => {
                 self.connected = true;
@@ -356,7 +360,7 @@ impl PlotterApp {
         self.documents.get(self.active)
     }
 
-    pub(crate) fn has_artwork(&self) -> bool {
+    pub fn has_artwork(&self) -> bool {
         self.active_document().is_some_and(|d| d.artwork.is_some())
     }
 
@@ -380,7 +384,7 @@ impl PlotterApp {
     }
 
     /// Open an SVG as a new document in the session and make it active.
-    pub(crate) fn open_svg(&mut self, path: PathBuf) {
+    pub fn open_svg(&mut self, path: PathBuf) {
         let rx = self.spawn_loader(&path);
         self.documents.push(Document {
             path,
@@ -423,7 +427,7 @@ impl PlotterApp {
         }
     }
 
-    pub(crate) fn poll_loader(&mut self) {
+    pub fn poll_loader(&mut self) {
         let pens = self.pens.clone();
         let mut logs = Vec::new();
         for doc in &mut self.documents {
@@ -531,7 +535,7 @@ impl PlotterApp {
     }
 
     /// Build a single-layer PlotJob for one queue entry.
-    pub(crate) fn build_layer_job(&self, doc_i: usize, layer_i: usize) -> Option<PlotJob> {
+    pub fn build_layer_job(&self, doc_i: usize, layer_i: usize) -> Option<PlotJob> {
         let doc = self.documents.get(doc_i)?;
         let art = doc.artwork.as_ref()?;
         let layer = art.layers.get(layer_i)?;
@@ -586,7 +590,7 @@ impl PlotterApp {
     }
 
     /// Build the queue from all documents and start plotting (issue #4).
-    pub(crate) fn start_queue(&mut self) {
+    pub fn start_queue(&mut self) {
         self.queue = PlotQueue {
             entries: self.build_queue(),
             pos: 0,

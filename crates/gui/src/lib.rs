@@ -6,6 +6,3 @@ pub mod panels;
 pub mod shell;
 pub mod theme;
 pub mod util;
-
-#[cfg(test)]
-mod plot_logging_tests;
