@@ -64,6 +64,39 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
         }
     }
 
+    let has_gcode_entries = !app.gcode_queue.entries().is_empty();
+    let mut clear_gcode = false;
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("G-code queue").heading());
+        if ui
+            .add_enabled(has_gcode_entries, egui::Button::new("Clear queue"))
+            .clicked()
+        {
+            clear_gcode = true;
+        }
+    });
+    if !has_gcode_entries {
+        ui.label("No G-code entries");
+    }
+    let mut delete_gcode = None;
+    for (index, entry) in app.gcode_queue.entries().iter().enumerate() {
+        ui.horizontal(|ui| {
+            ui.label(format!("{:?} {}", entry.state, entry.name));
+            if ui.button("Delete").clicked() {
+                delete_gcode = Some(index);
+            }
+        });
+    }
+    if let Some(index) = delete_gcode {
+        if let Err(error) = app.gcode_queue.delete(index) {
+            app.log(format!("Could not delete G-code entry: {error}"));
+        }
+    }
+    if clear_gcode {
+        app.gcode_queue.clear();
+    }
+    ui.add_space(8.0);
+
     // Queue view: while a run is active, the live queue with per-entry
     // status and skip buttons; otherwise a preview of what Plot would
     // queue (all enabled layers across documents).

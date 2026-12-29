@@ -211,6 +211,14 @@ impl PlotterApp {
         self.gcode_queue.load(&path, width, height)
     }
 
+    pub fn load_gcode_files(&mut self, mut paths: Vec<PathBuf>) -> Result<(), String> {
+        paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+        for path in paths {
+            self.load_gcode(path)?;
+        }
+        Ok(())
+    }
+
     pub fn gcode_queue(&self) -> &GcodeQueue {
         &self.gcode_queue
     }

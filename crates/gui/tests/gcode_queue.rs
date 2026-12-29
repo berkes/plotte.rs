@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use config::JobSettings;
+use egui_kittest::kittest::Queryable;
+use egui_kittest::Harness;
 use gui::app::PlotterApp;
 use gui::gcode_queue::{EntryState, GcodeQueue};
 
@@ -156,4 +158,113 @@ fn plotter_app_loads_gcode_with_its_bed_settings() {
     let entry = &app.gcode_queue().entries()[0];
     assert_eq!(entry.state, EntryState::Warning);
     assert_eq!(entry.bed_warnings.len(), 1);
+}
+
+#[test]
+fn batch_load_sorts_by_filename_before_appending() {
+    let id = NEXT_FILE_ID.fetch_add(1, Ordering::Relaxed);
+    let dir =
+        std::env::temp_dir().join(format!("plotte-rs-gcode-batch-{}-{id}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create batch fixture directory");
+    let b = dir.join("b.gcode");
+    let a = dir.join("a.gcode");
+    std::fs::write(&b, "G21\nG90\nG1 X20 Y-20\n").expect("write b fixture");
+    std::fs::write(&a, "G21\nG90\nG1 X10 Y-10\n").expect("write a fixture");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+
+    app.load_gcode_files(vec![b, a]).expect("load batch");
+
+    let names = app
+        .gcode_queue()
+        .entries()
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["a.gcode", "b.gcode"]);
+    std::fs::remove_dir_all(dir).expect("remove batch fixtures");
+}
+
+#[test]
+fn run_panel_deletes_and_clears_gcode_entries() {
+    let first = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let second = TestFile::new("G21\nG90\nG1 X20 Y-20\n");
+    let first_name = first
+        .path()
+        .file_name()
+        .expect("fixture filename")
+        .to_string_lossy()
+        .into_owned();
+    let mut sorted_paths = [first.path().to_path_buf(), second.path().to_path_buf()];
+    sorted_paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    let expected_remaining = sorted_paths[1].clone();
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode_files(vec![
+        second.path().to_path_buf(),
+        first.path().to_path_buf(),
+    ])
+    .expect("load UI fixtures");
+
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+    harness
+        .query_all_by_label_contains("Run")
+        .next()
+        .expect("Run sidebar button")
+        .click();
+    harness.run_steps(2);
+
+    assert!(harness.query_by_label("G-code queue").is_some());
+    assert!(harness.query_by_label_contains(&first_name).is_some());
+    assert!(harness.query_all_by_label_contains("Ready").count() >= 2);
+    assert_eq!(harness.query_all_by_label("Delete").count(), 2);
+
+    harness
+        .query_all_by_label("Delete")
+        .next()
+        .expect("delete first G-code entry")
+        .click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().gcode_queue().entries().len(), 1);
+    assert_eq!(
+        harness.state().gcode_queue().entries()[0].path,
+        expected_remaining
+    );
+
+    harness
+        .query_by_label("Clear queue")
+        .expect("Clear queue button")
+        .click();
+    harness.run_steps(2);
+    assert!(harness.state().gcode_queue().entries().is_empty());
+    assert!(!harness.state().generation_locked());
+}
+
+#[test]
+fn documents_panel_keeps_open_gcode_enabled_for_additive_loading() {
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(file.path().to_path_buf())
+        .expect("load initial G-code");
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+
+    harness.run_steps(2);
+
+    let button = harness
+        .query_by_label_contains("Open G-code...")
+        .expect("Open G-code button");
+    assert!(!button.is_disabled());
 }
