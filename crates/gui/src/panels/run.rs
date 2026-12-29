@@ -78,14 +78,23 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
     if !has_gcode_entries {
         ui.label("No G-code entries");
     }
+    let mut reload_gcode = None;
     let mut delete_gcode = None;
     for (index, entry) in app.gcode_queue.entries().iter().enumerate() {
         ui.horizontal(|ui| {
             ui.label(format!("{:?} {}", entry.state, entry.name));
+            if ui.button("Reload").clicked() {
+                reload_gcode = Some(index);
+            }
             if ui.button("Delete").clicked() {
                 delete_gcode = Some(index);
             }
         });
+    }
+    if let Some(index) = reload_gcode {
+        if let Err(error) = app.gcode_queue.reload(index) {
+            app.log(format!("Could not reload G-code entry: {error}"));
+        }
     }
     if let Some(index) = delete_gcode {
         if let Err(error) = app.gcode_queue.delete(index) {

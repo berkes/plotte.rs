@@ -248,6 +248,55 @@ fn run_panel_deletes_and_clears_gcode_entries() {
 }
 
 #[test]
+fn run_panel_reloads_a_gcode_snapshot_only_on_request() {
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(file.path().to_path_buf())
+        .expect("load initial G-code");
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+    harness
+        .query_all_by_label_contains("Run")
+        .next()
+        .expect("Run sidebar button")
+        .click();
+    harness.run_steps(2);
+
+    std::fs::write(file.path(), "G21\nG90\nG1 X20 Y20\n").expect("change G-code fixture");
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state().gcode_queue().entries()[0].program.moves[0].x,
+        10.0
+    );
+    assert_eq!(
+        harness.state().gcode_queue().entries()[0].state,
+        EntryState::Ready
+    );
+
+    harness
+        .query_by_label("Reload")
+        .expect("Reload G-code button")
+        .click();
+    harness.run_steps(2);
+
+    assert_eq!(
+        harness.state().gcode_queue().entries()[0].program.moves[0].x,
+        20.0
+    );
+    assert_eq!(
+        harness.state().gcode_queue().entries()[0].state,
+        EntryState::Warning
+    );
+}
+
+#[test]
 fn documents_panel_disables_svg_but_keeps_gcode_additive() {
     let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());
