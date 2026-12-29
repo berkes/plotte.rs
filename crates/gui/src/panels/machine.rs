@@ -9,26 +9,33 @@ use grbl::Command;
 use crate::app::PlotterApp;
 
 pub(crate) fn settings(app: &mut PlotterApp, ui: &mut egui::Ui) {
+    let generation_locked = app.generation_locked();
     let mut reload_needed = false;
     egui::Grid::new("settings").num_columns(2).show(ui, |ui| {
         ui.label("Machine W x H (mm)");
         ui.horizontal(|ui| {
-            egui::DragValue::new(&mut app.settings.machine_width_mm)
-                .range(1.0..=2000.0)
-                .speed(1.0)
-                .ui(ui);
-            egui::DragValue::new(&mut app.settings.machine_height_mm)
-                .range(1.0..=2000.0)
-                .speed(1.0)
-                .ui(ui);
+            ui.add_enabled(
+                !generation_locked,
+                egui::DragValue::new(&mut app.settings.machine_width_mm)
+                    .range(1.0..=2000.0)
+                    .speed(1.0),
+            );
+            ui.add_enabled(
+                !generation_locked,
+                egui::DragValue::new(&mut app.settings.machine_height_mm)
+                    .range(1.0..=2000.0)
+                    .speed(1.0),
+            );
         });
         ui.end_row();
 
         ui.label("Safety margin (mm)");
-        egui::DragValue::new(&mut app.settings.safety_margin_mm)
-            .range(0.0..=100.0)
-            .speed(0.5)
-            .ui(ui);
+        ui.add_enabled(
+            !generation_locked,
+            egui::DragValue::new(&mut app.settings.safety_margin_mm)
+                .range(0.0..=100.0)
+                .speed(0.5),
+        );
         ui.end_row();
 
         ui.label("Pen-up / pen-down Z");
@@ -45,49 +52,58 @@ pub(crate) fn settings(app: &mut PlotterApp, ui: &mut egui::Ui) {
         ui.end_row();
 
         ui.label("Draw feed (mm/min)");
-        egui::DragValue::new(&mut app.settings.draw_feed)
-            .range(100.0..=30000.0)
-            .speed(100.0)
-            .ui(ui);
+        ui.add_enabled(
+            !generation_locked,
+            egui::DragValue::new(&mut app.settings.draw_feed)
+                .range(100.0..=30000.0)
+                .speed(100.0),
+        );
         ui.end_row();
 
         ui.label("Z feed (mm/min)");
-        egui::DragValue::new(&mut app.settings.z_feed)
-            .range(100.0..=5000.0)
-            .speed(100.0)
-            .ui(ui);
+        ui.add_enabled(
+            !generation_locked,
+            egui::DragValue::new(&mut app.settings.z_feed)
+                .range(100.0..=5000.0)
+                .speed(100.0),
+        );
         ui.end_row();
 
         ui.label("Curve quality (mm)");
-        ui.horizontal(|ui| {
-            let mut quality = app.settings.flatness_mm;
-            egui::ComboBox::from_id_salt("quality")
-                .selected_text(svg2gcode::fmt_num(quality))
-                .show_ui(ui, |ui| {
-                    for (name, q) in [
-                        ("Draft 0.5", 0.5),
-                        ("Standard 0.2", 0.2),
-                        ("Fine 0.05", 0.05),
-                        ("Ultra fine 0.02", 0.02),
-                    ] {
-                        if ui.selectable_label(quality == q, name).clicked() && quality != q {
-                            quality = q;
+        ui.add_enabled_ui(!generation_locked, |ui| {
+            ui.horizontal(|ui| {
+                let mut quality = app.settings.flatness_mm;
+                egui::ComboBox::from_id_salt("quality")
+                    .selected_text(svg2gcode::fmt_num(quality))
+                    .show_ui(ui, |ui| {
+                        for (name, q) in [
+                            ("Draft 0.5", 0.5),
+                            ("Standard 0.2", 0.2),
+                            ("Fine 0.05", 0.05),
+                            ("Ultra fine 0.02", 0.02),
+                        ] {
+                            if ui.selectable_label(quality == q, name).clicked() && quality != q {
+                                quality = q;
+                            }
                         }
-                    }
-                });
-            if quality != app.settings.flatness_mm {
-                app.settings.flatness_mm = quality;
-                reload_needed = true;
-            }
+                    });
+                if quality != app.settings.flatness_mm {
+                    app.settings.flatness_mm = quality;
+                    reload_needed = true;
+                }
+            });
         });
         ui.end_row();
 
         ui.label("Rapids for travel");
-        ui.checkbox(&mut app.settings.use_rapids, "G0 (uncapped)");
+        ui.add_enabled(
+            !generation_locked,
+            egui::Checkbox::new(&mut app.settings.use_rapids, "G0 (uncapped)"),
+        );
         ui.end_row();
     });
 
-    park_corner(app, ui);
+    ui.add_enabled_ui(!generation_locked, |ui| park_corner(app, ui));
 
     if reload_needed {
         // Re-parse every loaded document at the new curve quality.

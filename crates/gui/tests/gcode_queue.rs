@@ -383,7 +383,7 @@ fn documents_panel_disables_svg_but_keeps_gcode_additive() {
 }
 
 #[test]
-fn machine_panel_disables_generation_settings_but_keeps_manual_controls() {
+fn machine_panel_locks_generation_except_pen_z_and_manual_controls() {
     let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
@@ -409,6 +409,17 @@ fn machine_panel_disables_generation_settings_but_keeps_manual_controls() {
         .next()
         .expect("draw feed");
     assert!(draw_feed.is_disabled());
+
+    let pen_up = harness
+        .query_all_by(|node| node.numeric_value() == Some(0.0))
+        .next()
+        .expect("pen-up Z setting");
+    assert!(!pen_up.is_disabled());
+    let pen_down = harness
+        .query_all_by(|node| node.numeric_value() == Some(10.0))
+        .next()
+        .expect("pen-down Z setting");
+    assert!(!pen_down.is_disabled());
 
     let manual = harness
         .query_by_label_contains("Pen up")

@@ -152,20 +152,10 @@ fn gcode_canvas_ui(app: &PlotterApp, ui: &mut egui::Ui) {
         return;
     };
     let rect = egui::Rect::from_min_size(ui.cursor().left_top(), ui.available_size());
-    paint_gcode(
-        &ui.painter_at(rect),
-        rect,
-        entry,
-        app.settings.machine_width_mm,
-        app.settings.machine_height_mm,
-        true,
-        24.0,
-    );
+    paint_gcode(&ui.painter_at(rect), rect, entry, &app.settings, true, 24.0);
 }
 
 fn gcode_thumbs_ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
-    let bed_w = app.settings.machine_width_mm;
-    let bed_h = app.settings.machine_height_mm;
     let active = app.gcode_queue.active_index();
     let mut selected = None;
     egui::ScrollArea::vertical()
@@ -177,8 +167,7 @@ fn gcode_thumbs_ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
                 if gcode_thumbnail(
                     ui,
                     entry,
-                    bed_w,
-                    bed_h,
+                    &app.settings,
                     is_active,
                     THUMB_W - 8.0,
                     THUMB_H_DOC,
@@ -206,8 +195,7 @@ fn gcode_thumbs_ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
 fn gcode_thumbnail(
     ui: &mut egui::Ui,
     entry: &GcodeEntry,
-    bed_w: f64,
-    bed_h: f64,
+    settings: &config::JobSettings,
     active: bool,
     w: f32,
     h: f32,
@@ -216,7 +204,7 @@ fn gcode_thumbnail(
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
-    paint_gcode(&painter, rect, entry, bed_w, bed_h, false, 4.0);
+    paint_gcode(&painter, rect, entry, settings, false, 4.0);
     if active {
         painter.rect_stroke(
             rect,
@@ -228,15 +216,37 @@ fn gcode_thumbnail(
     response
 }
 
+#[derive(Clone, Copy)]
+enum PenState {
+    Up,
+    Down,
+    Unknown,
+}
+
+fn pen_state(z: f64, settings: &config::JobSettings) -> PenState {
+    const DELTA: f64 = 5.0;
+
+    let up = (z - settings.pen_up_z).abs();
+    let down = (z - settings.pen_down_z).abs();
+    match (up <= DELTA, down <= DELTA) {
+        (true, true) if up <= down => PenState::Up,
+        (true, true) => PenState::Down,
+        (true, false) => PenState::Up,
+        (false, true) => PenState::Down,
+        (false, false) => PenState::Unknown,
+    }
+}
+
 fn paint_gcode(
     painter: &egui::Painter,
     rect: egui::Rect,
     entry: &GcodeEntry,
-    bed_w: f64,
-    bed_h: f64,
+    settings: &config::JobSettings,
     show_dimensions: bool,
     pad: f64,
 ) {
+    let bed_w = settings.machine_width_mm;
+    let bed_h = settings.machine_height_mm;
     let bounds = entry.program.bounding_box();
     let mut min_x = 0.0_f64;
     let mut max_x = bed_w;
@@ -315,18 +325,29 @@ fn paint_gcode(
     }
 
     let mut start = [0.0, 0.0];
+    let mut previous_z = 0.0;
     for mv in &entry.program.moves {
         let end = [mv.x, mv.y];
         if start != end {
+            let color = match pen_state(mv.z, settings) {
+                PenState::Up => egui::Color32::GRAY,
+                PenState::Down => egui::Color32::BLACK,
+                PenState::Unknown => egui::Color32::DARK_GRAY,
+            };
             painter.line_segment(
                 [to_screen(start[0], start[1]), to_screen(end[0], end[1])],
-                egui::Stroke::new(
-                    if show_dimensions { 1.0_f32 } else { 0.75_f32 },
-                    egui::Color32::DARK_GRAY,
-                ),
+                egui::Stroke::new(if show_dimensions { 1.0_f32 } else { 0.75_f32 }, color),
+            );
+        }
+        if mv.z != previous_z {
+            painter.circle_filled(
+                to_screen(end[0], end[1]),
+                if show_dimensions { 3.0_f32 } else { 1.5_f32 },
+                egui::Color32::DARK_GRAY,
             );
         }
         start = end;
+        previous_z = mv.z;
     }
     for warning in &entry.bed_warnings {
         painter.line_segment(
