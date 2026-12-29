@@ -2,6 +2,7 @@
 //! (egui_kittest) can drive the app headlessly.
 
 pub mod app;
+pub mod gcode_queue;
 pub mod panels;
 pub mod shell;
 pub mod theme;
