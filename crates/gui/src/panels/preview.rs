@@ -109,6 +109,10 @@ fn build_moves(art: &Artwork, layers: &[usize], s: &config::JobSettings) -> (Vec
 }
 
 pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
+    if !app.gcode_queue.entries().is_empty() {
+        gcode_canvas_ui(app, ui);
+        return;
+    }
     if app.documents.is_empty() {
         ui.centered_and_justified(|ui| ui.label("Open an SVG to see the preview."));
         return;
@@ -126,6 +130,75 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
     canvas_ui(app, &mut canvas);
     let mut thumbs = ui.new_child(egui::UiBuilder::new().max_rect(thumb_rect));
     thumbs_ui(app, &mut thumbs);
+}
+
+fn gcode_canvas_ui(app: &PlotterApp, ui: &mut egui::Ui) {
+    let Some(entry) = app.gcode_queue.entries().first() else {
+        return;
+    };
+    let bed_w = app.settings.machine_width_mm;
+    let bed_h = app.settings.machine_height_mm;
+    let mut min_x = 0.0_f64;
+    let mut max_x = bed_w;
+    let mut min_y = -bed_h;
+    let mut max_y = 0.0_f64;
+    for mv in &entry.program.moves {
+        min_x = min_x.min(mv.x);
+        max_x = max_x.max(mv.x);
+        min_y = min_y.min(mv.y);
+        max_y = max_y.max(mv.y);
+    }
+
+    let size = ui.available_size();
+    let panel_origin = ui.cursor().left_top();
+    let painter = ui.painter_at(egui::Rect::from_min_size(panel_origin, size));
+    let pad = 24.0_f64;
+    let world_w = (max_x - min_x).max(1e-6);
+    let world_h = (max_y - min_y).max(1e-6);
+    let scale = (((size.x as f64 - 2.0 * pad) / world_w)
+        .min((size.y as f64 - 2.0 * pad) / world_h))
+    .max(1e-6);
+    let offset_x = panel_origin.x as f64 + (size.x as f64 - world_w * scale) / 2.0;
+    let offset_y = panel_origin.y as f64 + (size.y as f64 - world_h * scale) / 2.0;
+    let to_screen = |x: f64, y: f64| {
+        egui::pos2(
+            (offset_x + (x - min_x) * scale) as f32,
+            (offset_y + (max_y - y) * scale) as f32,
+        )
+    };
+
+    painter.rect_filled(
+        egui::Rect::from_two_pos(to_screen(0.0, 0.0), to_screen(bed_w, -bed_h)),
+        1.0,
+        egui::Color32::from_gray(245),
+    );
+    painter.rect_stroke(
+        egui::Rect::from_two_pos(to_screen(0.0, 0.0), to_screen(bed_w, -bed_h)),
+        1.0,
+        egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_GRAY),
+        egui::StrokeKind::Middle,
+    );
+
+    let mut start = [0.0, 0.0];
+    for mv in &entry.program.moves {
+        let end = [mv.x, mv.y];
+        if start != end {
+            painter.line_segment(
+                [to_screen(start[0], start[1]), to_screen(end[0], end[1])],
+                egui::Stroke::new(1.0_f32, egui::Color32::DARK_GRAY),
+            );
+        }
+        start = end;
+    }
+    for warning in &entry.bed_warnings {
+        painter.line_segment(
+            [
+                to_screen(warning.start[0], warning.start[1]),
+                to_screen(warning.end[0], warning.end[1]),
+            ],
+            egui::Stroke::new(2.0_f32, egui::Color32::RED),
+        );
+    }
 }
 
 /// The miniature column: one document thumbnail per open SVG, with one
