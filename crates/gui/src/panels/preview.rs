@@ -15,6 +15,7 @@ use eframe::egui;
 use svg2gcode::Artwork;
 
 use crate::app::PlotterApp;
+use crate::gcode_queue::GcodeEntry;
 use crate::util::hex_rgb;
 
 /// Width of the miniature column on the right edge of the preview.
@@ -110,7 +111,7 @@ fn build_moves(art: &Artwork, layers: &[usize], s: &config::JobSettings) -> (Vec
 
 pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
     if !app.gcode_queue.entries().is_empty() {
-        gcode_canvas_ui(app, ui);
+        gcode_ui(app, ui);
         return;
     }
     if app.documents.is_empty() {
@@ -132,12 +133,110 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
     thumbs_ui(app, &mut thumbs);
 }
 
+fn gcode_ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
+    let rect = ui.available_rect_before_wrap();
+    let thumb_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - THUMB_W, rect.top()),
+        egui::vec2(THUMB_W, rect.height()),
+    );
+    let canvas_rect =
+        egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() - THUMB_W, rect.height()));
+    let mut canvas = ui.new_child(egui::UiBuilder::new().max_rect(canvas_rect));
+    gcode_canvas_ui(app, &mut canvas);
+    let mut thumbs = ui.new_child(egui::UiBuilder::new().max_rect(thumb_rect));
+    gcode_thumbs_ui(app, &mut thumbs);
+}
+
 fn gcode_canvas_ui(app: &PlotterApp, ui: &mut egui::Ui) {
-    let Some(entry) = app.gcode_queue.entries().first() else {
+    let Some(entry) = app.gcode_queue.active_entry() else {
         return;
     };
+    let rect = egui::Rect::from_min_size(ui.cursor().left_top(), ui.available_size());
+    paint_gcode(
+        &ui.painter_at(rect),
+        rect,
+        entry,
+        app.settings.machine_width_mm,
+        app.settings.machine_height_mm,
+        true,
+        24.0,
+    );
+}
+
+fn gcode_thumbs_ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
     let bed_w = app.settings.machine_width_mm;
     let bed_h = app.settings.machine_height_mm;
+    let active = app.gcode_queue.active_index();
+    let mut selected = None;
+    egui::ScrollArea::vertical()
+        .id_salt("gcode_preview_thumbnails")
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (index, entry) in app.gcode_queue.entries().iter().enumerate() {
+                let is_active = active == Some(index);
+                if gcode_thumbnail(
+                    ui,
+                    entry,
+                    bed_w,
+                    bed_h,
+                    is_active,
+                    THUMB_W - 8.0,
+                    THUMB_H_DOC,
+                )
+                .clicked()
+                {
+                    selected = Some(index);
+                }
+                if ui
+                    .selectable_label(is_active, egui::RichText::new(&entry.name).small())
+                    .clicked()
+                {
+                    selected = Some(index);
+                }
+                ui.add_space(6.0);
+            }
+        });
+    if let Some(index) = selected {
+        if let Err(error) = app.gcode_queue.select(index) {
+            app.log(format!("Could not select G-code entry: {error}"));
+        }
+    }
+}
+
+fn gcode_thumbnail(
+    ui: &mut egui::Ui,
+    entry: &GcodeEntry,
+    bed_w: f64,
+    bed_h: f64,
+    active: bool,
+    w: f32,
+    h: f32,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+    paint_gcode(&painter, rect, entry, bed_w, bed_h, false, 4.0);
+    if active {
+        painter.rect_stroke(
+            rect,
+            4.0,
+            egui::Stroke::new(2.0_f32, ui.visuals().selection.stroke.color),
+            egui::StrokeKind::Middle,
+        );
+    }
+    response
+}
+
+fn paint_gcode(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    entry: &GcodeEntry,
+    bed_w: f64,
+    bed_h: f64,
+    show_dimensions: bool,
+    pad: f64,
+) {
     let bounds = entry.program.bounding_box();
     let mut min_x = 0.0_f64;
     let mut max_x = bed_w;
@@ -156,10 +255,8 @@ fn gcode_canvas_ui(app: &PlotterApp, ui: &mut egui::Ui) {
         max_y = max_y.max(mv.y);
     }
 
-    let size = ui.available_size();
-    let panel_origin = ui.cursor().left_top();
-    let painter = ui.painter_at(egui::Rect::from_min_size(panel_origin, size));
-    let pad = 24.0_f64;
+    let size = rect.size();
+    let panel_origin = rect.min;
     let world_w = (max_x - min_x).max(1e-6);
     let world_h = (max_y - min_y).max(1e-6);
     let scale = (((size.x as f64 - 2.0 * pad) / world_w)
@@ -192,27 +289,29 @@ fn gcode_canvas_ui(app: &PlotterApp, ui: &mut egui::Ui) {
             to_screen(bounds.max_x, bounds.min_y),
         );
         let color = egui::Color32::DARK_GRAY;
-        let font = egui::FontId::proportional(12.0);
         painter.rect_stroke(
             rect,
             0.0,
-            egui::Stroke::new(1.0_f32, color),
+            egui::Stroke::new(if show_dimensions { 1.0_f32 } else { 0.75_f32 }, color),
             egui::StrokeKind::Middle,
         );
-        painter.text(
-            egui::pos2(rect.center().x, rect.top() - 6.0),
-            egui::Align2::CENTER_BOTTOM,
-            format!("{} mm", svg2gcode::fmt_num(bounds.width())),
-            font.clone(),
-            color,
-        );
-        painter.text(
-            egui::pos2(rect.left() - 6.0, rect.center().y),
-            egui::Align2::RIGHT_CENTER,
-            format!("{} mm", svg2gcode::fmt_num(bounds.height())),
-            font,
-            color,
-        );
+        if show_dimensions {
+            let font = egui::FontId::proportional(12.0);
+            painter.text(
+                egui::pos2(rect.center().x, rect.top() - 6.0),
+                egui::Align2::CENTER_BOTTOM,
+                format!("{} mm", svg2gcode::fmt_num(bounds.width())),
+                font.clone(),
+                color,
+            );
+            painter.text(
+                egui::pos2(rect.left() - 6.0, rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                format!("{} mm", svg2gcode::fmt_num(bounds.height())),
+                font,
+                color,
+            );
+        }
     }
 
     let mut start = [0.0, 0.0];
@@ -221,7 +320,10 @@ fn gcode_canvas_ui(app: &PlotterApp, ui: &mut egui::Ui) {
         if start != end {
             painter.line_segment(
                 [to_screen(start[0], start[1]), to_screen(end[0], end[1])],
-                egui::Stroke::new(1.0_f32, egui::Color32::DARK_GRAY),
+                egui::Stroke::new(
+                    if show_dimensions { 1.0_f32 } else { 0.75_f32 },
+                    egui::Color32::DARK_GRAY,
+                ),
             );
         }
         start = end;
@@ -232,7 +334,10 @@ fn gcode_canvas_ui(app: &PlotterApp, ui: &mut egui::Ui) {
                 to_screen(warning.start[0], warning.start[1]),
                 to_screen(warning.end[0], warning.end[1]),
             ],
-            egui::Stroke::new(2.0_f32, egui::Color32::RED),
+            egui::Stroke::new(
+                if show_dimensions { 2.0_f32 } else { 1.0_f32 },
+                egui::Color32::RED,
+            ),
         );
     }
 }

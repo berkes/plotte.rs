@@ -61,11 +61,23 @@ impl GcodeEntry {
 #[derive(Debug, Default)]
 pub struct GcodeQueue {
     entries: Vec<GcodeEntry>,
+    active: Option<usize>,
 }
 
 impl GcodeQueue {
     pub fn load(&mut self, path: &Path, width: f64, height: f64) -> Result<(), String> {
         self.entries.push(GcodeEntry::load(path, width, height)?);
+        if self.active.is_none() {
+            self.active = Some(0);
+        }
+        Ok(())
+    }
+
+    pub fn select(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.entries.len() {
+            return Err(format!("G-code entry {index} does not exist"));
+        }
+        self.active = Some(index);
         Ok(())
     }
 
@@ -84,15 +96,31 @@ impl GcodeQueue {
             return Err(format!("G-code entry {index} does not exist"));
         }
         self.entries.remove(index);
+        self.active = match self.active {
+            Some(active) if active < index => Some(active),
+            Some(active) if active > index => Some(active - 1),
+            Some(_) if self.entries.is_empty() => None,
+            Some(_) => Some(index.min(self.entries.len() - 1)),
+            None => None,
+        };
         Ok(())
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.active = None;
     }
 
     pub fn entries(&self) -> &[GcodeEntry] {
         &self.entries
+    }
+
+    pub fn active_index(&self) -> Option<usize> {
+        self.active
+    }
+
+    pub fn active_entry(&self) -> Option<&GcodeEntry> {
+        self.active.and_then(|index| self.entries.get(index))
     }
 
     pub fn generation_locked(&self) -> bool {

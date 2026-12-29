@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use config::JobSettings;
 use eframe::egui::{self, Color32, Shape};
+use egui_kittest::kittest::Queryable;
+use egui_kittest::Harness;
 use gui::app::PlotterApp;
 
 static NEXT_FILE_ID: AtomicUsize = AtomicUsize::new(0);
@@ -47,6 +49,17 @@ fn render(app: &mut PlotterApp) -> egui::FullOutput {
     })
 }
 
+fn text_labels(output: &egui::FullOutput) -> Vec<&str> {
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) => Some(text.galley.text()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn gcode_preview_draws_raw_machine_coordinates_and_bed_warnings() {
     let file = TestFile::new("G21\nG90\nG1 Z5\nG0 X10 Y-10\nG1 Z0\nG1 X20 Y-10\nG0 X30 Y10\n");
@@ -65,7 +78,7 @@ fn gcode_preview_draws_raw_machine_coordinates_and_bed_warnings() {
         .collect::<Vec<_>>();
     let warnings = segments
         .iter()
-        .filter(|(_, stroke)| stroke.color == Color32::RED)
+        .filter(|(_, stroke)| stroke.color == Color32::RED && stroke.width == 2.0)
         .collect::<Vec<_>>();
 
     assert_eq!(warnings.len(), 1, "expected one red bed-warning segment");
@@ -103,7 +116,11 @@ fn gcode_preview_draws_metadata_bounding_box_and_dimensions() {
         .shapes
         .iter()
         .find_map(|clipped| match &clipped.shape {
-            Shape::Rect(rect) if rect.stroke.color == Color32::DARK_GRAY => Some(rect),
+            Shape::Rect(rect)
+                if rect.stroke.color == Color32::DARK_GRAY && rect.stroke.width == 1.0 =>
+            {
+                Some(rect)
+            }
             _ => None,
         })
         .expect("bounding-box outline");
@@ -123,4 +140,46 @@ fn gcode_preview_draws_metadata_bounding_box_and_dimensions() {
         .collect::<Vec<_>>();
     assert!(texts.contains(&"210 mm"));
     assert!(texts.contains(&"297 mm"));
+}
+
+#[test]
+fn gcode_thumbnails_select_the_previewed_entry() {
+    let first = TestFile::new(
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 10\n; plotte.rs drawing-height-mm: 10\nG21\nG90\nG1 X10 Y-10\n",
+    );
+    let second = TestFile::new(
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 20\n; plotte.rs drawing-height-mm: 20\nG21\nG90\nG1 X20 Y-20\n",
+    );
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(first.path().to_path_buf())
+        .expect("load first G-code");
+    app.load_gcode(second.path().to_path_buf())
+        .expect("load second G-code");
+    let first_name = app.gcode_queue().entries()[0].name.clone();
+    let second_name = app.gcode_queue().entries()[1].name.clone();
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+
+    assert_eq!(harness.state().gcode_queue().active_index(), Some(0));
+    let initial = render(harness.state_mut());
+    assert!(text_labels(&initial).contains(&"10 mm"));
+    harness
+        .query_by_label(&second_name)
+        .expect("second G-code thumbnail")
+        .click();
+    harness.run_steps(2);
+
+    assert_eq!(harness.state().gcode_queue().active_index(), Some(1));
+    assert!(harness.query_by_label(&first_name).is_some());
+    let selected = render(harness.state_mut());
+    let texts = text_labels(&selected);
+    assert!(texts.contains(&"20 mm"));
+    assert!(!texts.contains(&"10 mm"));
 }

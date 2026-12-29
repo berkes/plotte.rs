@@ -54,6 +54,29 @@ fn load_appends_a_ready_entry_and_locks_generation() {
 }
 
 #[test]
+fn active_gcode_entry_can_be_selected_without_reordering_entries() {
+    let first = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let second = TestFile::new("G21\nG90\nG1 X20 Y-20\n");
+    let mut queue = GcodeQueue::default();
+    assert_eq!(queue.active_index(), None);
+    queue.load(first.path(), 100.0, 100.0).expect("load first");
+    queue
+        .load(second.path(), 100.0, 100.0)
+        .expect("load second");
+    assert_eq!(queue.active_index(), Some(0));
+
+    queue.select(1).expect("select second entry");
+
+    assert_eq!(queue.active_index(), Some(1));
+    assert_eq!(
+        queue.active_entry().expect("active entry").path,
+        second.path()
+    );
+    assert_eq!(queue.entries()[0].path, first.path());
+    assert_eq!(queue.entries()[1].path, second.path());
+}
+
+#[test]
 fn out_of_bed_motion_appends_a_warning_entry() {
     let file = TestFile::new("G21\nG90\nG0 X10 Y10\n");
     let mut queue = GcodeQueue::default();
@@ -143,6 +166,39 @@ fn delete_and_clear_preserve_order_and_release_lock_when_empty() {
 }
 
 #[test]
+fn active_gcode_entry_follows_delete_and_clear() {
+    let first = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let second = TestFile::new("G21\nG90\nG1 X20 Y-20\n");
+    let third = TestFile::new("G21\nG90\nG1 X30 Y-30\n");
+    let mut queue = GcodeQueue::default();
+    queue.load(first.path(), 100.0, 100.0).expect("load first");
+    queue
+        .load(second.path(), 100.0, 100.0)
+        .expect("load second");
+    queue.select(1).expect("select second");
+
+    queue.delete(0).expect("delete entry before active");
+    assert_eq!(queue.active_index(), Some(0));
+    assert_eq!(
+        queue.active_entry().expect("active entry").path,
+        second.path()
+    );
+
+    queue.load(third.path(), 100.0, 100.0).expect("load third");
+    queue.select(1).expect("select third");
+    queue.delete(1).expect("delete active entry");
+    assert_eq!(queue.active_index(), Some(0));
+    assert_eq!(
+        queue.active_entry().expect("active entry").path,
+        second.path()
+    );
+
+    queue.clear();
+    assert_eq!(queue.active_index(), None);
+    assert!(queue.active_entry().is_none());
+}
+
+#[test]
 fn plotter_app_loads_gcode_with_its_bed_settings() {
     let file = TestFile::new("G21\nG90\nG0 X150 Y-10\n");
     let mut app = PlotterApp::with_settings(JobSettings {
@@ -222,7 +278,9 @@ fn run_panel_deletes_and_clears_gcode_entries() {
     harness.run_steps(2);
 
     assert!(harness.query_by_label("G-code queue").is_some());
-    assert!(harness.query_by_label_contains(&first_name).is_some());
+    assert!(harness
+        .query_by_label(&format!("Ready {first_name}"))
+        .is_some());
     assert!(harness.query_all_by_label_contains("Ready").count() >= 2);
     assert_eq!(harness.query_all_by_label("Delete").count(), 2);
 
