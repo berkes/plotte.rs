@@ -128,3 +128,83 @@ fn bounding_box_includes_origin_and_all_raw_xy_coordinates() {
     assert_eq!(bounds.width(), 35.0);
     assert_eq!(bounds.height(), 30.0);
 }
+
+#[test]
+fn versioned_metadata_overrides_dimensions_at_the_derived_top_left() {
+    let program = parse(
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 210\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y10\nG1 X30 Y-40\n",
+    )
+    .expect("versioned metadata should parse");
+
+    assert_eq!(program.metadata.version, Some(1));
+    assert!(program.diagnostics.is_empty());
+
+    let bounds = program
+        .bounding_box()
+        .expect("metadata dimensions have bounds");
+    assert_eq!(bounds.min_x, 0.0);
+    assert_eq!(bounds.max_x, 210.0);
+    assert_eq!(bounds.min_y, -287.0);
+    assert_eq!(bounds.max_y, 10.0);
+    assert_eq!(bounds.width(), 210.0);
+    assert_eq!(bounds.height(), 297.0);
+}
+
+#[test]
+fn malformed_dimensions_fall_back_with_a_located_warning() {
+    let program = parse(
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: wide\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y10\nG1 X30 Y-40\n",
+    )
+    .expect("malformed metadata should not reject the toolpath");
+
+    assert_eq!(program.diagnostics.len(), 1);
+    assert_eq!(program.diagnostics[0].severity, Severity::Warning);
+    assert_eq!(program.diagnostics[0].line, 2);
+    assert!(program.diagnostics[0].message.contains("drawing-width-mm"));
+
+    let bounds = program
+        .bounding_box()
+        .expect("derived bounds remain available");
+    assert_eq!(bounds.min_x, 0.0);
+    assert_eq!(bounds.max_x, 30.0);
+    assert_eq!(bounds.min_y, -40.0);
+    assert_eq!(bounds.max_y, 10.0);
+}
+
+#[test]
+fn incomplete_dimensions_fall_back_with_a_located_warning() {
+    let program = parse(
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 210\nG21\nG90\nG0 X10 Y10\nG1 X30 Y-40\n",
+    )
+    .expect("incomplete metadata should not reject the toolpath");
+
+    assert_eq!(program.diagnostics.len(), 1);
+    assert_eq!(program.diagnostics[0].severity, Severity::Warning);
+    assert_eq!(program.diagnostics[0].line, 2);
+    assert!(program.diagnostics[0].message.contains("together"));
+
+    let bounds = program
+        .bounding_box()
+        .expect("derived bounds remain available");
+    assert_eq!(bounds.width(), 30.0);
+    assert_eq!(bounds.height(), 50.0);
+}
+
+#[test]
+fn dimensions_without_a_version_fall_back_with_a_located_warning() {
+    let program = parse(
+        "; plotte.rs drawing-width-mm: 210\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y10\n",
+    )
+    .expect("unversioned metadata should not reject the toolpath");
+
+    assert_eq!(program.diagnostics.len(), 1);
+    assert_eq!(program.diagnostics[0].severity, Severity::Warning);
+    assert_eq!(program.diagnostics[0].line, 2);
+    assert!(program.diagnostics[0].message.contains("version: 1"));
+
+    let bounds = program
+        .bounding_box()
+        .expect("derived bounds remain available");
+    assert_eq!(bounds.width(), 10.0);
+    assert_eq!(bounds.height(), 10.0);
+}

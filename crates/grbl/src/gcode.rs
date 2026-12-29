@@ -1,4 +1,6 @@
-use ::gcode::{Code, Value};
+use std::collections::BTreeMap;
+
+use ::gcode::{Code, CommentKind, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MotionKind {
@@ -19,6 +21,7 @@ pub struct ToolpathMove {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
     Error,
+    Warning,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,10 +37,30 @@ pub struct Pause {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+pub struct Metadata {
+    pub version: Option<u32>,
+    pub values: BTreeMap<String, String>,
+    lines: BTreeMap<String, usize>,
+}
+
+impl Metadata {
+    fn drawing_size(&self) -> Option<(f64, f64)> {
+        if self.version != Some(1) {
+            return None;
+        }
+        let width = self.values.get("drawing-width-mm")?.parse::<f64>().ok()?;
+        let height = self.values.get("drawing-height-mm")?.parse::<f64>().ok()?;
+        (width.is_finite() && width > 0.0 && height.is_finite() && height > 0.0)
+            .then_some((width, height))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Program {
     pub moves: Vec<ToolpathMove>,
     pub pauses: Vec<Pause>,
     pub diagnostics: Vec<Diagnostic>,
+    pub metadata: Metadata,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -105,7 +128,95 @@ impl Program {
             bounds.max_x = bounds.max_x.max(mv.x);
             bounds.max_y = bounds.max_y.max(mv.y);
         }
+        if let Some((width, height)) = self.metadata.drawing_size() {
+            bounds.max_x = bounds.min_x + width;
+            bounds.min_y = bounds.max_y - height;
+        }
         Some(bounds)
+    }
+}
+
+fn push_metadata_warning(program: &mut Program, line: usize, message: String) {
+    program.diagnostics.push(Diagnostic {
+        severity: Severity::Warning,
+        line,
+        message,
+    });
+}
+
+fn parse_metadata_comment(text: &str, line: usize, program: &mut Program) {
+    let text = text.trim();
+    let Some(rest) = text.strip_prefix("plotte.rs") else {
+        return;
+    };
+    if !rest.chars().next().is_some_and(char::is_whitespace) {
+        return;
+    }
+    let Some((key, value)) = rest.split_once(':') else {
+        push_metadata_warning(program, line, "malformed plotte.rs metadata".into());
+        return;
+    };
+    let key = key.trim();
+    let value = value.trim();
+    if key.is_empty() || value.is_empty() {
+        push_metadata_warning(program, line, "malformed plotte.rs metadata".into());
+        return;
+    }
+
+    program.metadata.lines.insert(key.to_string(), line);
+    match key {
+        "version" => match value.parse::<u32>() {
+            Ok(version) => {
+                program.metadata.version = Some(version);
+                if version != 1 {
+                    push_metadata_warning(
+                        program,
+                        line,
+                        format!("unsupported plotte.rs metadata version {version}"),
+                    );
+                }
+            }
+            Err(_) => {
+                program.metadata.version = None;
+                push_metadata_warning(program, line, "invalid plotte.rs version".into());
+            }
+        },
+        "drawing-width-mm" | "drawing-height-mm" => {
+            program
+                .metadata
+                .values
+                .insert(key.to_string(), value.to_string());
+            match value.parse::<f64>() {
+                Ok(value) if value.is_finite() && value > 0.0 => {}
+                _ => push_metadata_warning(program, line, format!("invalid {key}")),
+            }
+        }
+        _ => {
+            program
+                .metadata
+                .values
+                .insert(key.to_string(), value.to_string());
+        }
+    }
+}
+
+fn validate_metadata(program: &mut Program) {
+    let width_line = program.metadata.lines.get("drawing-width-mm").copied();
+    let height_line = program.metadata.lines.get("drawing-height-mm").copied();
+    let has_version = program.metadata.lines.contains_key("version");
+
+    match (width_line, height_line) {
+        (Some(line), None) | (None, Some(line)) => push_metadata_warning(
+            program,
+            line,
+            "drawing-width-mm and drawing-height-mm must be provided together".into(),
+        ),
+        (Some(width_line), Some(height_line)) if !has_version => push_metadata_warning(
+            program,
+            width_line.max(height_line),
+            "drawing dimensions require plotte.rs version: 1".into(),
+        ),
+        _ => {}
     }
 }
 
@@ -150,6 +261,11 @@ pub fn parse(source: &str) -> Result<Program, String> {
 
     for block in parsed.blocks {
         let line = block.span.line + 1;
+        for comment in block.comments {
+            if matches!(comment.kind, CommentKind::Semicolon) {
+                parse_metadata_comment(&comment.value, line, &mut program);
+            }
+        }
         for code in block.codes {
             match code {
                 Code::General(code) if code.number.minor().is_none() => match code.number.major() {
@@ -238,5 +354,6 @@ pub fn parse(source: &str) -> Result<Program, String> {
         }
     }
 
+    validate_metadata(&mut program);
     Ok(program)
 }
