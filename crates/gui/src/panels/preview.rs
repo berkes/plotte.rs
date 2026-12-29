@@ -138,10 +138,17 @@ fn gcode_canvas_ui(app: &PlotterApp, ui: &mut egui::Ui) {
     };
     let bed_w = app.settings.machine_width_mm;
     let bed_h = app.settings.machine_height_mm;
+    let bounds = entry.program.bounding_box();
     let mut min_x = 0.0_f64;
     let mut max_x = bed_w;
     let mut min_y = -bed_h;
     let mut max_y = 0.0_f64;
+    if let Some(bounds) = bounds {
+        min_x = min_x.min(bounds.min_x);
+        max_x = max_x.max(bounds.max_x);
+        min_y = min_y.min(bounds.min_y);
+        max_y = max_y.max(bounds.max_y);
+    }
     for mv in &entry.program.moves {
         min_x = min_x.min(mv.x);
         max_x = max_x.max(mv.x);
@@ -178,6 +185,35 @@ fn gcode_canvas_ui(app: &PlotterApp, ui: &mut egui::Ui) {
         egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_GRAY),
         egui::StrokeKind::Middle,
     );
+
+    if let Some(bounds) = bounds {
+        let rect = egui::Rect::from_two_pos(
+            to_screen(bounds.min_x, bounds.max_y),
+            to_screen(bounds.max_x, bounds.min_y),
+        );
+        let color = egui::Color32::DARK_GRAY;
+        let font = egui::FontId::proportional(12.0);
+        painter.rect_stroke(
+            rect,
+            0.0,
+            egui::Stroke::new(1.0_f32, color),
+            egui::StrokeKind::Middle,
+        );
+        painter.text(
+            egui::pos2(rect.center().x, rect.top() - 6.0),
+            egui::Align2::CENTER_BOTTOM,
+            format!("{} mm", svg2gcode::fmt_num(bounds.width())),
+            font.clone(),
+            color,
+        );
+        painter.text(
+            egui::pos2(rect.left() - 6.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            format!("{} mm", svg2gcode::fmt_num(bounds.height())),
+            font,
+            color,
+        );
+    }
 
     let mut start = [0.0, 0.0];
     for mv in &entry.program.moves {

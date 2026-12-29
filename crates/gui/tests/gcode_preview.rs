@@ -1,15 +1,19 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use config::JobSettings;
 use eframe::egui::{self, Color32, Shape};
 use gui::app::PlotterApp;
 
+static NEXT_FILE_ID: AtomicUsize = AtomicUsize::new(0);
+
 struct TestFile(PathBuf);
 
 impl TestFile {
     fn new(contents: &str) -> Self {
+        let id = NEXT_FILE_ID.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "plotte-rs-gcode-preview-{}.gcode",
+            "plotte-rs-gcode-preview-{}-{id}.gcode",
             std::process::id()
         ));
         std::fs::write(&path, contents).expect("write G-code fixture");
@@ -75,4 +79,48 @@ fn gcode_preview_draws_raw_machine_coordinates_and_bed_warnings() {
             && (points[1].x - warning[0].x).abs() < 0.01
             && (points[1].y - warning[0].y).abs() < 0.01
     }));
+}
+
+#[test]
+fn gcode_preview_draws_metadata_bounding_box_and_dimensions() {
+    let file = TestFile::new(
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 210\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y-20\nG1 X30 Y-40\n",
+    );
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(file.path().to_path_buf())
+        .expect("load G-code fixture");
+
+    let output = render(&mut app);
+    let bed = output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            Shape::Rect(rect) if rect.fill == Color32::from_gray(245) => Some(rect),
+            _ => None,
+        })
+        .expect("machine bed");
+    let bounding_box = output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            Shape::Rect(rect) if rect.stroke.color == Color32::DARK_GRAY => Some(rect),
+            _ => None,
+        })
+        .expect("bounding-box outline");
+
+    assert!((bounding_box.rect.left() - bed.rect.left()).abs() < 0.01);
+    assert!((bounding_box.rect.top() - bed.rect.top()).abs() < 0.01);
+    assert!((bounding_box.rect.width() - bed.rect.width() * (210.0 / 297.0)).abs() < 0.01);
+    assert!((bounding_box.rect.height() - bed.rect.height() * (297.0 / 420.0)).abs() < 0.01);
+
+    let texts = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) => Some(text.galley.text()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(texts.contains(&"210 mm"));
+    assert!(texts.contains(&"297 mm"));
 }
