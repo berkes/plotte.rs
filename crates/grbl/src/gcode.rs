@@ -28,62 +28,122 @@ pub struct Diagnostic {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pause {
+    pub line: usize,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Program {
     pub moves: Vec<ToolpathMove>,
+    pub pauses: Vec<Pause>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
+fn argument_value(source: &str, argument: &::gcode::Argument) -> Result<f64, String> {
+    match &argument.value {
+        Value::Literal(_) => {
+            let text = source
+                .get(argument.span.start..argument.span.end())
+                .ok_or_else(|| "invalid argument span".to_string())?;
+            text.get(1..)
+                .unwrap_or_default()
+                .parse::<f64>()
+                .map_err(|_| format!("invalid numeric argument {text}"))
+        }
+        Value::Variable(_) => Err("variable arguments are unsupported".into()),
+        _ => Err("unsupported argument value".into()),
+    }
+}
+
 pub fn parse(source: &str) -> Result<Program, String> {
-    let parsed = ::gcode::parse(source).map_err(|error| format!("{error:?}"))?;
+    let parsed = match ::gcode::parse(source) {
+        Ok(parsed) => parsed,
+        Err(errors) => {
+            return Ok(Program {
+                diagnostics: errors
+                    .iter()
+                    .map(|error| Diagnostic {
+                        severity: Severity::Error,
+                        line: error.span.line + 1,
+                        message: error.kind.to_string(),
+                    })
+                    .collect(),
+                ..Program::default()
+            });
+        }
+    };
     let mut program = Program::default();
     let mut position = [0.0; 3];
     let mut feed = None;
+    let mut millimetres = false;
+    let mut absolute = false;
 
     for block in parsed.blocks {
         let line = block.span.line + 1;
         for code in block.codes {
             match code {
                 Code::General(code) if code.number.minor().is_none() => match code.number.major() {
-                    21 | 90 => {}
+                    21 => millimetres = true,
+                    90 => absolute = true,
                     0 | 1 => {
+                        if !millimetres || !absolute {
+                            program.diagnostics.push(Diagnostic {
+                                severity: Severity::Error,
+                                line,
+                                message: "motion requires G21 and G90 setup".into(),
+                            });
+                            continue;
+                        }
                         let kind = if code.number.major() == 0 {
                             MotionKind::Rapid
                         } else {
                             MotionKind::Linear
                         };
+                        let mut next_position = position;
+                        let mut next_feed = feed;
+                        let mut valid = true;
                         for argument in code.args {
-                            let value = match argument.value {
-                                Value::Literal(value) => f64::from(value),
-                                Value::Variable(_) => {
-                                    return Err(format!(
-                                        "line {line}: variable arguments are unsupported"
-                                    ));
-                                }
-                                _ => {
-                                    return Err(format!("line {line}: unsupported argument value"));
+                            let value = match argument_value(source, &argument) {
+                                Ok(value) => value,
+                                Err(message) => {
+                                    program.diagnostics.push(Diagnostic {
+                                        severity: Severity::Error,
+                                        line,
+                                        message,
+                                    });
+                                    valid = false;
+                                    break;
                                 }
                             };
                             match argument.letter.to_ascii_uppercase() {
-                                'X' => position[0] = value,
-                                'Y' => position[1] = value,
-                                'Z' => position[2] = value,
-                                'F' => feed = Some(value),
+                                'X' => next_position[0] = value,
+                                'Y' => next_position[1] = value,
+                                'Z' => next_position[2] = value,
+                                'F' => next_feed = Some(value),
                                 letter => {
-                                    return Err(format!(
-                                        "line {line}: unsupported argument {letter}"
-                                    ));
+                                    program.diagnostics.push(Diagnostic {
+                                        severity: Severity::Error,
+                                        line,
+                                        message: format!("unsupported argument {letter}"),
+                                    });
+                                    valid = false;
+                                    break;
                                 }
                             }
                         }
-                        program.moves.push(ToolpathMove {
-                            kind,
-                            x: position[0],
-                            y: position[1],
-                            z: position[2],
-                            feed,
-                            line,
-                        });
+                        if valid {
+                            position = next_position;
+                            feed = next_feed;
+                            program.moves.push(ToolpathMove {
+                                kind,
+                                x: position[0],
+                                y: position[1],
+                                z: position[2],
+                                feed,
+                                line,
+                            });
+                        }
                     }
                     major => {
                         program.diagnostics.push(Diagnostic {
@@ -93,6 +153,13 @@ pub fn parse(source: &str) -> Result<Program, String> {
                         });
                     }
                 },
+                Code::Miscellaneous(code)
+                    if code.number.minor().is_none()
+                        && code.number.major() == 0
+                        && code.args.is_empty() =>
+                {
+                    program.pauses.push(Pause { line });
+                }
                 _ => program.diagnostics.push(Diagnostic {
                     severity: Severity::Error,
                     line,

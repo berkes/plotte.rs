@@ -32,3 +32,66 @@ fn unsupported_command_becomes_a_located_error_diagnostic() {
     assert_eq!(diagnostic.line, 3);
     assert!(diagnostic.message.contains("G2"));
 }
+
+#[test]
+fn preserves_decimal_coordinates_beyond_f32_precision() {
+    let program =
+        parse("G21\nG90\nG1 X12.345678 Y-0.1234567\n").expect("decimal coordinates should parse");
+
+    assert_eq!(program.moves[0].x, 12.345678);
+    assert_eq!(program.moves[0].y, -0.1234567);
+}
+
+#[test]
+fn motion_requires_absolute_millimetre_setup() {
+    let program = parse("G0 X1\nG21\nG1 X2\nG90\nG1 X3\n")
+        .expect("setup errors should be returned as diagnostics");
+
+    assert_eq!(program.moves.len(), 1);
+    assert_eq!(program.moves[0].x, 3.0);
+    assert_eq!(program.moves[0].line, 5);
+    assert_eq!(program.diagnostics.len(), 2);
+    assert_eq!(program.diagnostics[0].line, 1);
+    assert_eq!(program.diagnostics[1].line, 3);
+    assert!(program
+        .diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.severity == Severity::Error));
+}
+
+#[test]
+fn captures_m0_program_pauses_with_source_lines() {
+    let program = parse("G21\nG90\nM0\nG1 X1\nM0\n")
+        .expect("M0 is part of the supported standalone contract");
+
+    assert!(program.diagnostics.is_empty());
+    assert_eq!(program.moves.len(), 1);
+    assert_eq!(program.pauses.len(), 2);
+    assert_eq!(program.pauses[0].line, 3);
+    assert_eq!(program.pauses[1].line, 5);
+}
+
+#[test]
+fn syntax_failures_become_located_error_diagnostics() {
+    let program = parse("G21\nG90\nG1 Xno\n")
+        .expect("syntax failures should be returned in the program diagnostics");
+
+    assert!(program.moves.is_empty());
+    assert!(!program.diagnostics.is_empty());
+    assert!(program
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.line == 3 && diagnostic.severity == Severity::Error));
+}
+
+#[test]
+fn unsupported_arguments_become_located_error_diagnostics() {
+    let program = parse("G21\nG90\nG1 X1 S100\n")
+        .expect("argument failures should be returned in the program diagnostics");
+
+    assert!(program.moves.is_empty());
+    assert_eq!(program.diagnostics.len(), 1);
+    assert_eq!(program.diagnostics[0].severity, Severity::Error);
+    assert_eq!(program.diagnostics[0].line, 3);
+    assert!(program.diagnostics[0].message.contains('S'));
+}
