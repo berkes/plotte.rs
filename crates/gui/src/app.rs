@@ -12,6 +12,7 @@ use eframe::egui;
 use grbl::{Command, Event, LayerJob, MachineHandle, PlotJob};
 use svg2gcode::{self, Artwork};
 
+use crate::gcode_queue::GcodeQueue;
 use crate::shell::{self, Step};
 use crate::util::{load_last_dir, state_file, LoadResult};
 
@@ -159,6 +160,7 @@ pub struct PlotterApp {
 
     /// The plot queue across all documents (issue #4).
     pub(crate) queue: PlotQueue,
+    pub(crate) gcode_queue: GcodeQueue,
 
     /// Currently selected workflow step in the navigation shell.
     pub(crate) step: Step,
@@ -197,9 +199,24 @@ impl PlotterApp {
             pen_change: None,
             save_gcode_to: None,
             queue: PlotQueue::default(),
+            gcode_queue: GcodeQueue::default(),
             step: Step::Documents,
             steps_collapsed: false,
         }
+    }
+
+    pub fn load_gcode(&mut self, path: PathBuf) -> Result<(), String> {
+        let width = self.settings.machine_width_mm;
+        let height = self.settings.machine_height_mm;
+        self.gcode_queue.load(&path, width, height)
+    }
+
+    pub fn gcode_queue(&self) -> &GcodeQueue {
+        &self.gcode_queue
+    }
+
+    pub fn generation_locked(&self) -> bool {
+        self.gcode_queue.generation_locked()
     }
 
     pub fn start_logging(&mut self) {

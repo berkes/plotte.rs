@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use config::JobSettings;
+use gui::app::PlotterApp;
 use gui::gcode_queue::{EntryState, GcodeQueue};
 
 static NEXT_FILE_ID: AtomicUsize = AtomicUsize::new(0);
@@ -135,4 +137,23 @@ fn delete_and_clear_preserve_order_and_release_lock_when_empty() {
 
     assert!(queue.entries().is_empty());
     assert!(!queue.generation_locked());
+}
+
+#[test]
+fn plotter_app_loads_gcode_with_its_bed_settings() {
+    let file = TestFile::new("G21\nG90\nG0 X150 Y-10\n");
+    let mut app = PlotterApp::with_settings(JobSettings {
+        machine_width_mm: 100.0,
+        machine_height_mm: 100.0,
+        ..JobSettings::default()
+    });
+    assert!(!app.generation_locked());
+
+    app.load_gcode(file.path().to_path_buf())
+        .expect("application should load G-code");
+
+    assert!(app.generation_locked());
+    let entry = &app.gcode_queue().entries()[0];
+    assert_eq!(entry.state, EntryState::Warning);
+    assert_eq!(entry.bed_warnings.len(), 1);
 }
