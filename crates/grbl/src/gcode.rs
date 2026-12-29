@@ -40,6 +40,75 @@ pub struct Program {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BedWarning {
+    pub line: usize,
+    pub start: [f64; 2],
+    pub end: [f64; 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoundingBox {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+}
+
+impl BoundingBox {
+    pub fn width(&self) -> f64 {
+        self.max_x - self.min_x
+    }
+
+    pub fn height(&self) -> f64 {
+        self.max_y - self.min_y
+    }
+}
+
+impl Program {
+    pub fn bed_warnings(&self, width: f64, height: f64) -> Vec<BedWarning> {
+        let mut warnings = Vec::new();
+        let mut start = [0.0, 0.0];
+        let outside = |point: [f64; 2]| {
+            point[0] < 0.0 || point[0] > width || point[1] > 0.0 || point[1] < -height
+        };
+
+        for mv in &self.moves {
+            let end = [mv.x, mv.y];
+            if start != end && (outside(start) || outside(end)) {
+                warnings.push(BedWarning {
+                    line: mv.line,
+                    start,
+                    end,
+                });
+            }
+            start = end;
+        }
+
+        warnings
+    }
+
+    pub fn bounding_box(&self) -> Option<BoundingBox> {
+        if self.moves.is_empty() {
+            return None;
+        }
+
+        let mut bounds = BoundingBox {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 0.0,
+            max_y: 0.0,
+        };
+        for mv in &self.moves {
+            bounds.min_x = bounds.min_x.min(mv.x);
+            bounds.min_y = bounds.min_y.min(mv.y);
+            bounds.max_x = bounds.max_x.max(mv.x);
+            bounds.max_y = bounds.max_y.max(mv.y);
+        }
+        Some(bounds)
+    }
+}
+
 fn argument_value(source: &str, argument: &::gcode::Argument) -> Result<f64, String> {
     match &argument.value {
         Value::Literal(_) => {

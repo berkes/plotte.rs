@@ -95,3 +95,36 @@ fn unsupported_arguments_become_located_error_diagnostics() {
     assert_eq!(program.diagnostics[0].line, 3);
     assert!(program.diagnostics[0].message.contains('S'));
 }
+
+#[test]
+fn bed_warnings_cover_travel_and_drawing_segments_in_raw_coordinates() {
+    let program = parse("G21\nG90\nG0 X10 Y10\nG1 X20 Y-20\nG1 X30 Y-30\nG1 X40 Y-40\n")
+        .expect("linear toolpath should parse");
+
+    let warnings = program.bed_warnings(100.0, 100.0);
+
+    assert_eq!(warnings.len(), 2);
+    assert_eq!(warnings[0].line, 3);
+    assert_eq!(warnings[0].start, [0.0, 0.0]);
+    assert_eq!(warnings[0].end, [10.0, 10.0]);
+    assert_eq!(warnings[1].line, 4);
+    assert_eq!(warnings[1].start, [10.0, 10.0]);
+    assert_eq!(warnings[1].end, [20.0, -20.0]);
+}
+
+#[test]
+fn bounding_box_includes_origin_and_all_raw_xy_coordinates() {
+    let program = parse("G21\nG90\nG0 X10 Y10\nG1 X-5 Y-20\nG1 X30 Y-10\n")
+        .expect("linear toolpath should parse");
+
+    let bounds = program
+        .bounding_box()
+        .expect("a non-empty toolpath has bounds");
+
+    assert_eq!(bounds.min_x, -5.0);
+    assert_eq!(bounds.min_y, -20.0);
+    assert_eq!(bounds.max_x, 30.0);
+    assert_eq!(bounds.max_y, 10.0);
+    assert_eq!(bounds.width(), 35.0);
+    assert_eq!(bounds.height(), 30.0);
+}
