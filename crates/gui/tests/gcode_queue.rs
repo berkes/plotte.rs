@@ -247,7 +247,7 @@ fn run_panel_deletes_and_clears_gcode_entries() {
 }
 
 #[test]
-fn documents_panel_keeps_open_gcode_enabled_for_additive_loading() {
+fn documents_panel_disables_svg_but_keeps_gcode_additive() {
     let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
@@ -263,8 +263,79 @@ fn documents_panel_keeps_open_gcode_enabled_for_additive_loading() {
 
     harness.run_steps(2);
 
+    let svg_button = harness
+        .query_by_label_contains("Open SVG...")
+        .expect("Open SVG button");
+    assert!(svg_button.is_disabled());
+
     let button = harness
         .query_by_label_contains("Open G-code...")
         .expect("Open G-code button");
     assert!(!button.is_disabled());
+}
+
+#[test]
+fn machine_panel_disables_generation_settings_but_keeps_manual_controls() {
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(file.path().to_path_buf())
+        .expect("load initial G-code");
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+    harness
+        .query_all_by_label_contains("Machine")
+        .next()
+        .expect("Machine sidebar button")
+        .click();
+    harness.run_steps(2);
+
+    let draw_feed = harness
+        .query_all_by(|node| node.numeric_value() == Some(10000.0))
+        .next()
+        .expect("draw feed");
+    assert!(draw_feed.is_disabled());
+
+    let manual = harness
+        .query_by_label_contains("Pen up")
+        .expect("manual pen-up button");
+    assert!(!manual.is_disabled());
+}
+
+#[test]
+fn documents_panel_disables_svg_reload_while_gcode_is_loaded() {
+    let svg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("line.svg");
+    let gcode = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.open_svg(svg);
+    app.load_gcode(gcode.path().to_path_buf())
+        .expect("load G-code fixture");
+    let mut harness = Harness::new_eframe(|cc| {
+        gui::theme::install_theme(&cc.egui_ctx);
+        gui::theme::install_icons(&cc.egui_ctx);
+        app
+    });
+
+    for _ in 0..100 {
+        harness.run_steps(1);
+        if harness.state().has_artwork() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(harness.state().has_artwork());
+
+    let reload = harness
+        .query_by_label_contains("Reload")
+        .expect("reload button");
+    assert!(reload.is_disabled());
 }

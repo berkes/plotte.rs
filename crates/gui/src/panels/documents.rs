@@ -9,10 +9,13 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
     egui::Grid::new("documents").num_columns(2).show(ui, |ui| {
         ui.label("Artwork");
         if ui
-            .button(format!(
-                "{}  Open SVG...",
-                egui_phosphor::regular::FOLDER_OPEN
-            ))
+            .add_enabled(
+                !app.generation_locked(),
+                egui::Button::new(format!(
+                    "{}  Open SVG...",
+                    egui_phosphor::regular::FOLDER_OPEN
+                )),
+            )
             .clicked()
         {
             if let Some(path) = app.file_dialog().add_filter("SVG", &["svg"]).pick_file() {
@@ -85,9 +88,8 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     let reload_btn = ui
                         .add_enabled(
-                            !loading,
-                            egui::Label::new(egui_phosphor::regular::ARROW_CLOCKWISE)
-                                .sense(egui::Sense::click()),
+                            !loading && !app.generation_locked(),
+                            egui::Button::new("Reload"),
                         )
                         .on_hover_text("Reload from disk");
                     if reload_btn.clicked() {

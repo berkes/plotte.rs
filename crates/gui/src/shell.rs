@@ -143,7 +143,10 @@ pub fn ui(app: &mut PlotterApp, ctx: &egui::Context) {
                     ui.label(egui::RichText::new("Connection").heading());
                     panels::machine::connection(app, ui);
                     ui.label(egui::RichText::new("Configuration").heading());
-                    panels::machine::settings(app, ui);
+                    let generation_locked = app.generation_locked();
+                    ui.add_enabled_ui(!generation_locked, |ui| {
+                        panels::machine::settings(app, ui);
+                    });
                     ui.label(egui::RichText::new("Manual control").heading());
                     panels::machine::manual(app, ui);
                 }

@@ -28,5 +28,5 @@ env_logger = { workspace = true }
 rfd = "0.15"
 
 [dev-dependencies]
-egui_kittest = "0.31"
+egui_kittest = { version = "0.31", features = ["eframe"] }
 kurbo = { workspace = true }
