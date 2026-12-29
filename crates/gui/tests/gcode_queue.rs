@@ -94,3 +94,45 @@ fn metadata_warnings_mark_an_otherwise_valid_entry_as_warning() {
     assert!(entry.bed_warnings.is_empty());
     assert_eq!(entry.program.diagnostics.len(), 1);
 }
+
+#[test]
+fn explicit_reload_replaces_the_snapshot_and_revalidates_state() {
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let mut queue = GcodeQueue::default();
+    queue
+        .load(file.path(), 100.0, 100.0)
+        .expect("initial G-code should load");
+
+    std::fs::write(file.path(), "G21\nG90\nG1 X20 Y20\n").expect("change G-code fixture");
+    assert_eq!(queue.entries()[0].program.moves[0].x, 10.0);
+    assert_eq!(queue.entries()[0].state, EntryState::Ready);
+
+    queue.reload(0).expect("changed G-code should reload");
+
+    assert_eq!(queue.entries()[0].program.moves[0].x, 20.0);
+    assert_eq!(queue.entries()[0].state, EntryState::Warning);
+    assert_eq!(queue.entries()[0].bed_warnings.len(), 1);
+}
+
+#[test]
+fn delete_and_clear_preserve_order_and_release_lock_when_empty() {
+    let first = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let second = TestFile::new("G21\nG90\nG1 X20 Y-20\n");
+    let mut queue = GcodeQueue::default();
+    queue.load(first.path(), 100.0, 100.0).expect("load first");
+    queue
+        .load(second.path(), 100.0, 100.0)
+        .expect("load second");
+    assert_eq!(queue.entries().len(), 2);
+
+    queue.delete(0).expect("delete first entry");
+
+    assert_eq!(queue.entries().len(), 1);
+    assert_eq!(queue.entries()[0].path, second.path());
+    assert!(queue.generation_locked());
+
+    queue.clear();
+
+    assert!(queue.entries().is_empty());
+    assert!(!queue.generation_locked());
+}

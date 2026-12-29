@@ -16,6 +16,8 @@ pub struct GcodeEntry {
     pub state: EntryState,
     pub program: Program,
     pub bed_warnings: Vec<BedWarning>,
+    bed_width: f64,
+    bed_height: f64,
 }
 
 impl GcodeEntry {
@@ -50,6 +52,8 @@ impl GcodeEntry {
             state,
             program,
             bed_warnings,
+            bed_width: width,
+            bed_height: height,
         })
     }
 }
@@ -63,6 +67,28 @@ impl GcodeQueue {
     pub fn load(&mut self, path: &Path, width: f64, height: f64) -> Result<(), String> {
         self.entries.push(GcodeEntry::load(path, width, height)?);
         Ok(())
+    }
+
+    pub fn reload(&mut self, index: usize) -> Result<(), String> {
+        let entry = self
+            .entries
+            .get(index)
+            .ok_or_else(|| format!("G-code entry {index} does not exist"))?;
+        let replacement = GcodeEntry::load(&entry.path, entry.bed_width, entry.bed_height)?;
+        self.entries[index] = replacement;
+        Ok(())
+    }
+
+    pub fn delete(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.entries.len() {
+            return Err(format!("G-code entry {index} does not exist"));
+        }
+        self.entries.remove(index);
+        Ok(())
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
     }
 
     pub fn entries(&self) -> &[GcodeEntry] {
