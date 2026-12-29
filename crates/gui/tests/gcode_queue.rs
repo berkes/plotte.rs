@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use config::JobSettings;
+use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use gui::app::PlotterApp;
@@ -306,6 +307,113 @@ fn machine_panel_disables_generation_settings_but_keeps_manual_controls() {
         .query_by_label_contains("Pen up")
         .expect("manual pen-up button");
     assert!(!manual.is_disabled());
+}
+
+#[test]
+fn pens_panel_disables_pen_library_while_gcode_is_loaded() {
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(file.path().to_path_buf())
+        .expect("load initial G-code");
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+    harness
+        .query_all_by_label_contains("Pens & layers")
+        .next()
+        .expect("Pens sidebar button")
+        .click();
+    harness.run_steps(2);
+
+    let add_pen = harness
+        .query_by_label_contains("Add pen")
+        .expect("Add pen button");
+    assert!(add_pen.is_disabled());
+}
+
+#[test]
+fn pens_panel_disables_layer_edits_but_keeps_expansion() {
+    let svg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("line.svg");
+    let gcode = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.open_svg(svg);
+    app.load_gcode(gcode.path().to_path_buf())
+        .expect("load G-code fixture");
+    let mut harness = Harness::new_eframe(|cc| {
+        gui::theme::install_theme(&cc.egui_ctx);
+        gui::theme::install_icons(&cc.egui_ctx);
+        app
+    });
+    for _ in 0..100 {
+        harness.run_steps(1);
+        if harness.state().has_artwork() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(harness.state().has_artwork());
+    harness
+        .query_all_by_label_contains("Pens & layers")
+        .next()
+        .expect("Pens sidebar button")
+        .click();
+    harness.run_steps(2);
+
+    let layer_toggle = harness.query_by_role(Role::CheckBox).expect("layer toggle");
+    assert!(layer_toggle.is_disabled());
+    let pen_binding = harness
+        .query_all_by_role(Role::ComboBox)
+        .find(|node| node.raw_bounds().is_some_and(|bounds| bounds.x0 < 540.0))
+        .expect("layer pen binding");
+    assert!(pen_binding.is_disabled());
+
+    let document = harness
+        .query_all_by_label_contains("line.svg")
+        .find(|node| {
+            node.role() == Role::Label
+                && node
+                    .raw_bounds()
+                    .is_some_and(|bounds| (180.0..540.0).contains(&bounds.x0))
+        })
+        .expect("document expansion label");
+    assert!(!document.is_disabled());
+    document.click();
+    harness.run_steps(2);
+    assert_eq!(
+        harness
+            .query_all_by_role(Role::ComboBox)
+            .filter(|node| { node.raw_bounds().is_some_and(|bounds| bounds.x0 < 540.0) })
+            .count(),
+        0
+    );
+
+    let document = harness
+        .query_all_by_label_contains("line.svg")
+        .find(|node| {
+            node.role() == Role::Label
+                && node
+                    .raw_bounds()
+                    .is_some_and(|bounds| (180.0..540.0).contains(&bounds.x0))
+        })
+        .expect("document expansion label");
+    document.click();
+    harness.run_steps(2);
+    assert_eq!(
+        harness
+            .query_all_by_role(Role::ComboBox)
+            .filter(|node| { node.raw_bounds().is_some_and(|bounds| bounds.x0 < 540.0) })
+            .count(),
+        1
+    );
 }
 
 #[test]
