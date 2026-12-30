@@ -15,15 +15,17 @@ pub enum Step {
     Documents,
     Machine,
     Pens,
+    Queue,
     Run,
     Session,
 }
 
 impl Step {
-    pub const ALL: [Step; 5] = [
+    pub const ALL: [Step; 6] = [
         Step::Documents,
         Step::Machine,
         Step::Pens,
+        Step::Queue,
         Step::Run,
         Step::Session,
     ];
@@ -33,6 +35,7 @@ impl Step {
             Step::Documents => "Documents",
             Step::Machine => "Machine",
             Step::Pens => "Pens & layers",
+            Step::Queue => "Queue",
             Step::Run => "Run",
             Step::Session => "Session & log",
         }
@@ -45,6 +48,7 @@ impl Step {
             Step::Documents => egui_phosphor::regular::FILES,
             Step::Machine => egui_phosphor::regular::GEAR_SIX,
             Step::Pens => egui_phosphor::regular::PEN_NIB,
+            Step::Queue => egui_phosphor::regular::QUEUE,
             Step::Run => egui_phosphor::regular::PLAY,
             Step::Session => egui_phosphor::regular::FLOPPY_DISK,
         }
@@ -148,6 +152,7 @@ pub fn ui(app: &mut PlotterApp, ctx: &egui::Context) {
                     panels::machine::manual(app, ui);
                 }
                 Step::Pens => panels::pens::ui(app, ui),
+                Step::Queue => panels::queue::ui(app, ui),
                 Step::Run => panels::run::ui(app, ui),
                 Step::Session => panels::session::ui(app, ui),
             }

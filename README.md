@@ -2,7 +2,7 @@
 
 An opinioated, desktop controller for UUNA TEK / iDraw pen plotters (DrawCore boards running GRBL 1.1).
 
-* lets you resize and position the artwork on the paper with preview and simulation.
+* previews standalone G-code with raw machine coordinates and manual path coverage.
 * has workflow to plot multiple files with multiple layers.
 * streams G-code over USB serial.
 * saves G-code per layer.
@@ -26,9 +26,9 @@ The original python version can be found under `./python`.
    your machine moves the opposite way, swap the two Z values.
 3. **Check orientation**: plot a small asymmetric test. If it comes
    out mirrored or rotated, toggle the `Mirror machine X/Y` boxes in
-   the size panel until the plot matches the preview. The preview
-   always shows the true on-paper appearance; mirroring is applied
-   only to the generated G-code.
+   the size panel until the plot matches the intended orientation.
+   Open the generated G-code to inspect its raw machine-coordinate
+   preview; mirroring is applied only to the generated G-code.
 4. Do a dry run with no pen (or pen high) on a small test SVG before
    committing to a 3-hour plot.
 
@@ -56,6 +56,47 @@ The original python version can be found under `./python`.
 
 `Save G-code...` exports the whole job (with `M0` pauses between
 colors) for use with UGS, CNCjs, or any other sender.
+
+## Standalone G-code preview
+
+The sidebar workflow is **Documents**, **Machine**, **Pens & layers**,
+**Queue**, **Run**, and **Session & log**. Documents only loads SVG files.
+The Queue panel owns standalone G-code loading and entry management; Run
+retains the existing SVG plotting and whole-job export until the standalone
+processing and plotting slices in #23 and #25.
+
+The central preview is driven only by parsed G-code. With no entries it
+shows `Open G-code to see the preview.` even when SVG documents are open;
+SVG-era artwork previews and hierarchical thumbnails are not used.
+
+`Open G-code...` in the Queue panel appends files in filename order.
+Unreadable files stay visible as Error entries and do not abort the rest of
+the batch. The Queue panel shows diagnostics with their source line, or
+`file` for read failures. Entries can be selected for preview, reloaded,
+deleted individually, or removed with `Clear queue`.
+
+The temporary parser contract requires `G21`, `G90` and a positive modal `F`
+before motion; later moves may inherit them. Missing setup or feed and
+zero, negative or non-finite `F` produce Error diagnostics. Printer-specific
+semantics are being verified in [#26](https://github.com/berkes/plotte.rs/issues/26).
+
+`G92` changes the logical work position without moving the pen. When an
+earlier valid move establishes the machine position, subsequent work offsets
+are applied to preview geometry, bounds and bed checks while the original
+logical XYZ values remain available. If `G92` appears before a machine
+position is established, the preview shows a Warning and the logical work
+coordinates instead of guessing an origin; the machine bed and red bed
+warnings are hidden until that origin is known. Firmware-specific reset and
+offset persistence remain part of [#26](https://github.com/berkes/plotte.rs/issues/26).
+
+With a known machine origin, preview uses raw machine millimetres: bed X is
+`0..machine_width` and Y is `-machine_height..0`, with out-of-bed segments in
+red. The manual **Path coverage** slider reveals parsed paths and pen up/down
+markers only. It has
+no playback-speed or travel-time estimates; those are deferred to
+[#27](https://github.com/berkes/plotte.rs/issues/27). Pen state uses the
+nearest editable pen Z within 5 mm, preferring pen-up on ties; out-of-band
+moves remain dark grey.
 
 ## Logging
 

@@ -10,6 +10,7 @@ readme = "README.md"
 
 [dependencies]
 config = { workspace = true }
+gcode = { workspace = true }
 crossbeam-channel = { workspace = true }
 serialport = { workspace = true }
 anyhow = { workspace = true }

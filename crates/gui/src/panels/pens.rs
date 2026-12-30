@@ -50,7 +50,8 @@ fn clickable_label(ui: &mut egui::Ui, text: egui::RichText) -> egui::Response {
 }
 
 pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
-    pen_library(app, ui);
+    let generation_locked = app.generation_locked();
+    ui.add_enabled_ui(!generation_locked, |ui| pen_library(app, ui));
     ui.label(egui::RichText::new("Layers").heading());
     tree(app, ui);
 }
@@ -107,6 +108,7 @@ fn tree(app: &mut PlotterApp, ui: &mut egui::Ui) {
         return;
     }
     let pen_names: Vec<String> = app.pens.iter().map(|p| p.name.clone()).collect();
+    let generation_locked = app.generation_locked();
     let mut actions = Vec::new();
     egui::ScrollArea::vertical().show(ui, |ui| {
         egui::Grid::new("layer_tree").num_columns(4).show(ui, |ui| {
@@ -132,7 +134,10 @@ fn tree(app: &mut PlotterApp, ui: &mut egui::Ui) {
 
                 // Document header: [tri-state] [caret + name] [] [count]
                 let check = ui
-                    .add(egui::Label::new(check_state_icon(state)).sense(egui::Sense::click()))
+                    .add_enabled(
+                        !generation_locked,
+                        egui::Label::new(check_state_icon(state)).sense(egui::Sense::click()),
+                    )
                     .on_hover_text("Toggle all layers of this document");
                 if check.clicked() {
                     actions.push(Act::Doc(di));
@@ -157,7 +162,10 @@ fn tree(app: &mut PlotterApp, ui: &mut egui::Ui) {
                 if expanded {
                     for (row, (color, n_paths)) in layer_rows.iter().enumerate() {
                         let mut enabled = doc.layer_enabled.get(row).copied().unwrap_or(false);
-                        if ui.add(egui::Checkbox::new(&mut enabled, "")).clicked() {
+                        if ui
+                            .add_enabled(!generation_locked, egui::Checkbox::new(&mut enabled, ""))
+                            .clicked()
+                        {
                             actions.push(Act::Layer(di, row));
                         }
                         ui.horizontal(|ui| {
@@ -167,19 +175,21 @@ fn tree(app: &mut PlotterApp, ui: &mut egui::Ui) {
                         // Pen selector for this layer.
                         let current = doc.layer_pen.get(row).copied().flatten();
                         let mut sel = current;
-                        egui::ComboBox::from_id_salt(("pen_sel", di, row))
-                            .selected_text(match sel {
-                                Some(p) => {
-                                    pen_names.get(p).cloned().unwrap_or_else(|| "?".to_string())
-                                }
-                                None => "auto".to_string(),
-                            })
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut sel, None, "auto (match color)");
-                                for (pi, name) in pen_names.iter().enumerate() {
-                                    ui.selectable_value(&mut sel, Some(pi), name.clone());
-                                }
-                            });
+                        ui.add_enabled_ui(!generation_locked, |ui| {
+                            egui::ComboBox::from_id_salt(("pen_sel", di, row))
+                                .selected_text(match sel {
+                                    Some(p) => {
+                                        pen_names.get(p).cloned().unwrap_or_else(|| "?".to_string())
+                                    }
+                                    None => "auto".to_string(),
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut sel, None, "auto (match color)");
+                                    for (pi, name) in pen_names.iter().enumerate() {
+                                        ui.selectable_value(&mut sel, Some(pi), name.clone());
+                                    }
+                                });
+                        });
                         if sel != current {
                             actions.push(Act::Pen(di, row, sel));
                         }

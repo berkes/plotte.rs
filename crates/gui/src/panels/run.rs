@@ -64,6 +64,8 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
         }
     }
 
+    ui.add_space(8.0);
+
     // Queue view: while a run is active, the live queue with per-entry
     // status and skip buttons; otherwise a preview of what Plot would
     // queue (all enabled layers across documents).

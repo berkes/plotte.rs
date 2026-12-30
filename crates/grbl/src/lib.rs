@@ -6,6 +6,8 @@
 //! Both front-ends (CLI, GUI) only exchange `Command`s and `Event`s
 //! over channels, so they can never contend for the port.
 
+pub mod gcode;
+
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::thread;

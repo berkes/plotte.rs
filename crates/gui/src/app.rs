@@ -12,6 +12,7 @@ use eframe::egui;
 use grbl::{Command, Event, LayerJob, MachineHandle, PlotJob};
 use svg2gcode::{self, Artwork};
 
+use crate::gcode_queue::GcodeQueue;
 use crate::shell::{self, Step};
 use crate::util::{load_last_dir, state_file, LoadResult};
 
@@ -128,20 +129,11 @@ pub struct PlotterApp {
     pub(crate) paused: bool,
     pub(crate) caps: Option<MachineCaps>,
 
-    /// Open SVG documents; `active` indexes the one shown in the preview.
+    /// Open SVG documents; `active` indexes the current SVG document.
     pub(crate) documents: Vec<Document>,
     pub(crate) active: usize,
-    /// When set, the preview shows only this layer of the active document
-    /// (issue #5 thumbnail column); None shows the whole document.
-    pub(crate) preview_layer: Option<usize>,
-    /// Simulation state (issue #5): playing flag, reveal fraction 0..1 of
-    /// the total toolpath length, and the playback speed factor.
-    pub(crate) sim_playing: bool,
+    /// Reveal fraction for the manual G-code path-coverage slider.
     pub(crate) sim_progress: f64,
-    pub(crate) sim_speed: f64,
-    /// Last out-of-bounds segment count logged to the console (issue #5),
-    /// so we only log when it changes.
-    pub(crate) oob_logged: Option<usize>,
 
     /// The pen library (issue #2).
     pub(crate) pens: Vec<Pen>,
@@ -159,6 +151,7 @@ pub struct PlotterApp {
 
     /// The plot queue across all documents (issue #4).
     pub(crate) queue: PlotQueue,
+    pub(crate) gcode_queue: GcodeQueue,
 
     /// Currently selected workflow step in the navigation shell.
     pub(crate) step: Step,
@@ -182,11 +175,7 @@ impl PlotterApp {
             caps: None,
             documents: Vec::new(),
             active: 0,
-            preview_layer: None,
-            sim_playing: false,
-            sim_progress: 1.0, // fully drawn until play is pressed
-            sim_speed: 1.0,
-            oob_logged: None,
+            sim_progress: 1.0,
             pens: Vec::new(),
             settings,
             last_dir: load_last_dir(),
@@ -197,9 +186,32 @@ impl PlotterApp {
             pen_change: None,
             save_gcode_to: None,
             queue: PlotQueue::default(),
+            gcode_queue: GcodeQueue::default(),
             step: Step::Documents,
             steps_collapsed: false,
         }
+    }
+
+    pub fn load_gcode(&mut self, path: PathBuf) -> Result<(), String> {
+        let width = self.settings.machine_width_mm;
+        let height = self.settings.machine_height_mm;
+        self.gcode_queue.load(&path, width, height)
+    }
+
+    pub fn load_gcode_files(&mut self, mut paths: Vec<PathBuf>) -> Result<(), String> {
+        paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+        for path in paths {
+            self.load_gcode(path)?;
+        }
+        Ok(())
+    }
+
+    pub fn gcode_queue(&self) -> &GcodeQueue {
+        &self.gcode_queue
+    }
+
+    pub fn generation_locked(&self) -> bool {
+        self.gcode_queue.generation_locked()
     }
 
     pub fn start_logging(&mut self) {
@@ -395,7 +407,6 @@ impl PlotterApp {
             expanded: true,
         });
         self.active = self.documents.len() - 1;
-        self.preview_layer = None;
     }
 
     /// Re-parse a document's SVG from disk (e.g. after editing the source
@@ -423,7 +434,6 @@ impl PlotterApp {
         }
         if self.active >= self.documents.len() {
             self.active = self.documents.len().saturating_sub(1);
-            self.preview_layer = None;
         }
     }
 
