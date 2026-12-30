@@ -18,6 +18,8 @@ toml = "0.8"
 anyhow = "1"
 kurbo = "0.11"
 usvg = "0.45"
+roxmltree = { version = "0.20", features = ["positions"] }
+svgtypes = "0.15"
 crossbeam-channel = "0.5"
 serialport = "4"
 clap = { version = "4", features = ["derive"] }

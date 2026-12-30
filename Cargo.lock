@@ -2818,6 +2818,8 @@ dependencies = [
  "anyhow",
  "kurbo",
  "plotte-rs-config",
+ "roxmltree",
+ "svgtypes",
  "tiny-skia-path",
  "usvg",
 ]

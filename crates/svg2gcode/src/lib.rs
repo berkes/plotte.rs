@@ -6,6 +6,13 @@
 //! them as G-code. All output coordinates are machine millimetres,
 //! in the SVG's own coordinate system (viewBox origin = machine 0,0).
 //!
+//! Zero-length paths are kept as single-point polylines ("dots") and
+//! emitted as a pen down/up cycle without XY drawing moves. This
+//! includes semantic dots such as a move-only `<path d="M x y"/>`
+//! (which SVG renders as a dot when stroked with a round linecap):
+//! usvg drops those, so they are recovered from the source text
+//! before parsing, see [`puff_semantic_dots`].
+//!
 //! Coordinate conventions (ported from the Python original):
 //!   * SVG Y grows downward, machine Y away from the operator.
 //!   * Z0 is the pen RAISED, larger Z lowers the pen to the paper.
@@ -16,6 +23,32 @@ use kurbo::{Affine, PathEl, Point};
 
 /// User units (px) per millimetre at the standard 96 dpi.
 const USER_UNITS_PER_MM: f64 = 96.0 / 25.4;
+
+/// Prefix of the `id` tag marking recovered semantic dots in the
+/// source text given to usvg. usvg preserves `id` on path nodes, so
+/// the flattened result of a tagged path can be recognized and
+/// collapsed back to a single point.
+const DOT_TAG_PREFIX: &str = "__plrs_dot_";
+
+/// Microscopic line segment appended to a move-only path so usvg keeps
+/// it (usvg drops paths with fewer than 2 verbs). ~0.26 µm at 96 dpi;
+/// tagged paths are collapsed back to their start point anyway.
+const DOT_PUFF: &str = " l 0.001 0";
+
+/// Ancestor elements whose geometry usvg consumes without rendering it
+/// directly (through `<use>`, clipping, masking, ...). Puffing a dot
+/// inside one of these would alter that geometry, so they are skipped.
+const DOT_SKIP_ANCESTORS: &[&str] = &[
+    "defs",
+    "symbol",
+    "clipPath",
+    "mask",
+    "marker",
+    "pattern",
+    "linearGradient",
+    "radialGradient",
+    "filter",
+];
 
 /// One pen color: all polylines that share it.
 #[derive(Debug, Clone)]
@@ -56,6 +89,114 @@ impl Artwork {
     }
 }
 
+/// Recover semantic dots that usvg would drop.
+///
+/// usvg drops any path whose tiny-skia verb count ends up below 2,
+/// which is exactly the paths whose segments are all MoveTo: a
+/// move-only path (`<path d="M x y"/>`), or several of them
+/// (`M 10 10 M 20 20` — tiny-skia overwrites consecutive moves).
+/// SVG renders a stroked zero-length subpath with a round linecap as
+/// a dot, so these are worth plotting. This rewrites each such
+/// `<path>` in the source text before usvg sees it: `d` is rebuilt
+/// with a microscopic line segment after every moveto (so the node
+/// survives parsing, with usvg resolving transforms, colors and
+/// visibility exactly as for any other path) and its `id` is tagged
+/// with [`DOT_TAG_PREFIX`] so the flattened result can be collapsed
+/// back to single points.
+///
+/// A path that already has an `id` is only rewritten when nothing
+/// references that id (`href="#id"`, `url(#id)`, CSS `#id` selectors);
+/// dots inside non-rendering contexts (defs, clipPath, ...) are left
+/// alone. On any parse problem the text is returned unchanged.
+fn puff_semantic_dots(text: &str) -> std::borrow::Cow<'_, str> {
+    let Ok(doc) = roxmltree::Document::parse(text) else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    if text.contains(DOT_TAG_PREFIX) {
+        // Pathological: the tag prefix is already in use. Leave the
+        // document alone rather than risk colliding with a real id.
+        return std::borrow::Cow::Borrowed(text);
+    }
+
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    let mut tagged = 0usize;
+    for node in doc.descendants() {
+        if !node.is_element() || node.tag_name().name() != "path" {
+            continue;
+        }
+        if node.ancestors().any(|a| {
+            a.is_element() && DOT_SKIP_ANCESTORS.contains(&a.tag_name().name())
+        }) {
+            continue;
+        }
+        let Some(d_attr) = node
+            .attributes()
+            .find(|a| a.name() == "d" && a.namespace().is_none())
+        else {
+            continue;
+        };
+        // The same parser usvg uses, with the same stop-at-first-error
+        // behavior. usvg drops the path exactly when every segment is
+        // a MoveTo (tiny-skia overwrites consecutive moves, and
+        // `finish()` bails on a single-verb path), so that is the
+        // candidate rule; the moveto coordinates are the dot positions.
+        let mut moves: Vec<(f64, f64)> = Vec::new();
+        for segment in svgtypes::SimplifyingPathParser::from(d_attr.value()) {
+            match segment {
+                Ok(svgtypes::SimplePathSegment::MoveTo { x, y }) => moves.push((x, y)),
+                Ok(_) => {
+                    moves.clear();
+                    break;
+                }
+                Err(_) => break,
+            }
+        }
+        if moves.is_empty() {
+            continue;
+        }
+
+        let tag = format!("{DOT_TAG_PREFIX}{tagged}");
+        match node
+            .attributes()
+            .find(|a| a.name() == "id" && a.namespace().is_none())
+        {
+            Some(id_attr) => {
+                // Overwrite the id only when nothing references it.
+                if text.contains(&format!("#{}", id_attr.value())) {
+                    continue;
+                }
+                edits.push((id_attr.range_value(), tag));
+            }
+            None => {
+                // Insert the tag right after the `d` attribute.
+                let at = d_attr.range().end;
+                edits.push((at..at, format!(" id=\"{tag}\"")));
+            }
+        }
+        tagged += 1;
+        // Rebuild `d` with a microscopic line after every moveto, so
+        // each dot survives as its own subpath.
+        let puffed = moves
+            .iter()
+            .map(|(x, y)| format!("M {x} {y}{DOT_PUFF}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let value_range = d_attr.range_value();
+        edits.push((value_range, puffed));
+    }
+
+    if edits.is_empty() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    // Apply back to front so earlier ranges stay valid.
+    edits.sort_by_key(|(range, _)| range.start);
+    let mut out = text.to_string();
+    for (range, replacement) in edits.into_iter().rev() {
+        out.replace_range(range, &replacement);
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// Parse and flatten an SVG file. `flatness_mm` is the maximum chord
 /// deviation in millimetres (all output coordinates are machine mm).
 pub fn load_svg(path: &std::path::Path, flatness_mm: f64) -> anyhow::Result<Artwork> {
@@ -65,6 +206,10 @@ pub fn load_svg(path: &std::path::Path, flatness_mm: f64) -> anyhow::Result<Artw
 }
 
 pub fn load_svg_str(text: &str, flatness_mm: f64, name: String) -> anyhow::Result<Artwork> {
+    // Recover semantic dots (move-only paths) that usvg would
+    // otherwise drop before we ever see them.
+    let text = puff_semantic_dots(text);
+    let text = text.as_ref();
     // Parse at the CSS/SVG-standard 96 dpi (what browsers and Inkscape
     // use): unitless and px lengths become user units 1:1, while
     // physical units (mm, in, pt, ...) are converted at 96 px/inch.
@@ -85,8 +230,10 @@ pub fn load_svg_str(text: &str, flatness_mm: f64, name: String) -> anyhow::Resul
 
     // Collect visible paths with their resolved absolute transform and
     // pen color, plus a rough bounding box, all converted to millimetres.
+    // The bool marks recovered semantic dots (tagged by
+    // `puff_semantic_dots`), which collapse to a single point below.
     let to_mm = Affine::scale(1.0 / USER_UNITS_PER_MM);
-    let mut items: Vec<(tiny_skia_path::Path, Affine, String)> = Vec::new();
+    let mut items: Vec<(tiny_skia_path::Path, Affine, String, bool)> = Vec::new();
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
@@ -105,6 +252,7 @@ pub fn load_svg_str(text: &str, flatness_mm: f64, name: String) -> anyhow::Resul
             // units) as if they were already millimetres.
             to_mm * to_affine(node.abs_transform()),
             element_color(node),
+            node.id().starts_with(DOT_TAG_PREFIX),
         ));
     });
 
@@ -122,8 +270,18 @@ pub fn load_svg_str(text: &str, flatness_mm: f64, name: String) -> anyhow::Resul
 
     let mut by_color: std::collections::HashMap<String, Vec<Vec<Point>>> =
         std::collections::HashMap::new();
-    for (data, transform, color) in items {
+    for (data, transform, color, is_dot) in items {
         for polyline in flatten_path(&data, &transform, flatness_units) {
+            // A recovered semantic dot keeps only its touch point; the
+            // microscopic puff segment is discarded.
+            let polyline = if is_dot {
+                match polyline.first() {
+                    Some(&p) => vec![p],
+                    None => continue,
+                }
+            } else {
+                polyline
+            };
             by_color.entry(color.clone()).or_default().push(polyline);
         }
     }
@@ -199,7 +357,9 @@ fn hex(c: &usvg::Color) -> String {
 /// Flatten one tiny-skia path into polylines in millimetres, with chord
 /// deviation bounded by `tolerance`. kurbo's adaptive flattener does
 /// the curvature-aware subdivision; RDP then drops near-collinear
-/// points so GRBL's planner sees longer segments.
+/// points so GRBL's planner sees longer segments. Single-point
+/// subpaths (zero-length moves) are kept as one-point polylines:
+/// dots.
 fn flatten_path(
     data: &tiny_skia_path::Path,
     transform: &Affine,
@@ -249,7 +409,7 @@ fn flatten_path(
     let mut current: Vec<Point> = Vec::new();
     kurbo::flatten(&bez, tolerance, |el| match el {
         PathEl::MoveTo(p) => {
-            if current.len() >= 2 {
+            if !current.is_empty() {
                 polylines.push(std::mem::take(&mut current));
             }
             current = vec![p];
@@ -269,14 +429,14 @@ fn flatten_path(
                 if first.distance(last) > 1e-9 {
                     current.push(*first);
                 }
-                if current.len() >= 2 {
+                if !current.is_empty() {
                     polylines.push(std::mem::take(&mut current));
                 }
             }
         }
         _ => {}
     });
-    if current.len() >= 2 {
+    if !current.is_empty() {
         polylines.push(current);
     }
 
@@ -393,6 +553,8 @@ pub fn to_machine(p: Point, margin_mm: f64) -> Point {
 
 /// G-code for one color layer (no header/footer). Points are SVG user
 /// units (= mm), mapped into machine space with [`to_machine`].
+/// A one-point polyline is a dot: it emits the travel move, pen down
+/// and pen up, and no XY drawing moves (`&pl[1..]` is empty).
 pub fn generate_layer_gcode(layer: &ColorLayer, s: &JobSettings) -> Vec<String> {
     let mut lines = Vec::new();
     let travel_cmd = if s.use_rapids {
@@ -688,5 +850,144 @@ mod tests {
         assert_eq!(fmt_num(0.5), "0.5");
         assert_eq!(fmt_num(12.3456), "12.346");
         assert_eq!(fmt_num(-0.25), "-0.25");
+    }
+
+    const DOT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+      <path d="M 50 50" fill="none" stroke="#ff0000" stroke-linecap="round"/>
+    </svg>"##;
+
+    #[test]
+    fn move_only_path_becomes_a_dot() {
+        // A move-only path is dropped by usvg; puffing recovers it.
+        // This SVG contains nothing else, so it also proves a
+        // dots-only document no longer errors out.
+        let art = load_svg_str(DOT, 0.05, "dot".into()).unwrap();
+        assert_eq!(art.total_polylines(), 1);
+        assert_eq!(art.layers[0].color, "#ff0000");
+        let pl = &art.layers[0].polylines[0];
+        assert_eq!(pl.len(), 1, "a dot is a single-point polyline");
+        let mm = 50.0 / USER_UNITS_PER_MM;
+        assert!((pl[0].x - mm).abs() < 1e-6, "x {}", pl[0].x);
+        assert!((pl[0].y - mm).abs() < 1e-6, "y {}", pl[0].y);
+    }
+
+    #[test]
+    fn dot_gcode_is_pen_cycle_without_xy_moves() {
+        let art = load_svg_str(DOT, 0.05, "dot".into()).unwrap();
+        let s = JobSettings::default();
+        let lines = generate_layer_gcode(&art.layers[0], &s);
+        // Travel to the dot, pen down, pen up; no drawing moves.
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].starts_with("G0 X"), "{}", lines[0]);
+        assert!(lines[1].starts_with("G1 Z10 F2500"), "{}", lines[1]);
+        assert!(lines[2].starts_with("G1 Z0 F2500"), "{}", lines[2]);
+    }
+
+    #[test]
+    fn zero_length_shapes_become_dots() {
+        // These survive usvg (>= 2 verbs) but flatten to a single point.
+        for (name, body) in [
+            (
+                "zero_line",
+                r##"<path d="M 50 50 L 50 50" fill="none" stroke="#000000"/>"##,
+            ),
+            (
+                "zero_line_el",
+                r##"<line x1="50" y1="50" x2="50" y2="50" stroke="#000000"/>"##,
+            ),
+            (
+                "move_close",
+                r##"<path d="M 50 50 Z" fill="none" stroke="#000000"/>"##,
+            ),
+        ] {
+            let svg = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{body}</svg>"##
+            );
+            let art = load_svg_str(&svg, 0.05, name.into()).unwrap();
+            assert_eq!(art.total_polylines(), 1, "{name}");
+            assert_eq!(art.layers[0].polylines[0].len(), 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn multi_move_path_becomes_multiple_dots() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+          <path d="M 10 10 M 20 20" fill="none" stroke="#000000"/>
+        </svg>"##;
+        let art = load_svg_str(svg, 0.05, "multi".into()).unwrap();
+        assert_eq!(art.total_polylines(), 2);
+        assert!(art.layers[0].polylines.iter().all(|pl| pl.len() == 1));
+    }
+
+    #[test]
+    fn dot_inside_transformed_group_lands_at_transformed_position() {
+        // The puffed path stays in place in the source, so usvg
+        // resolves the group transform for it.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+          <g transform="translate(10 20)">
+            <path d="M 50 50" fill="none" stroke="#000000"/>
+          </g>
+        </svg>"##;
+        let art = load_svg_str(svg, 0.05, "t".into()).unwrap();
+        let pl = &art.layers[0].polylines[0];
+        assert_eq!(pl.len(), 1);
+        let mm_x = 60.0 / USER_UNITS_PER_MM;
+        let mm_y = 70.0 / USER_UNITS_PER_MM;
+        assert!((pl[0].x - mm_x).abs() < 1e-6, "x {}", pl[0].x);
+        assert!((pl[0].y - mm_y).abs() < 1e-6, "y {}", pl[0].y);
+
+        // viewBox -> viewport scaling applies to dots too.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 100 100">
+          <path d="M 50 50" fill="none" stroke="#000000"/>
+        </svg>"##;
+        let art = load_svg_str(svg, 0.05, "vb".into()).unwrap();
+        let pl = &art.layers[0].polylines[0];
+        assert_eq!(pl.len(), 1);
+        let mm = 100.0 / USER_UNITS_PER_MM;
+        assert!((pl[0].x - mm).abs() < 1e-6, "x {}", pl[0].x);
+        assert!((pl[0].y - mm).abs() < 1e-6, "y {}", pl[0].y);
+    }
+
+    #[test]
+    fn dot_color_comes_from_style_attribute() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+          <path d="M 50 50" style="fill:none;stroke:#00ff00"/>
+        </svg>"##;
+        let art = load_svg_str(svg, 0.05, "s".into()).unwrap();
+        assert_eq!(art.layers[0].color, "#00ff00");
+        assert_eq!(art.layers[0].polylines[0].len(), 1);
+    }
+
+    #[test]
+    fn move_only_path_with_unreferenced_id_is_recovered() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+          <path id="dot1" d="M 50 50" fill="none" stroke="#000000"/>
+        </svg>"##;
+        let art = load_svg_str(svg, 0.05, "id".into()).unwrap();
+        assert_eq!(art.total_polylines(), 1);
+        assert_eq!(art.layers[0].polylines[0].len(), 1);
+    }
+
+    #[test]
+    fn dots_in_defs_and_with_referenced_ids_are_left_alone() {
+        // A dot inside <defs> is not rendered directly; puffing it
+        // would change what <use> clones render, so it stays dropped.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+          <defs><path d="M 50 50" fill="none" stroke="#000000"/></defs>
+          <rect x="10" y="10" width="20" height="20" fill="none" stroke="#000000"/>
+        </svg>"##;
+        let art = load_svg_str(svg, 0.05, "defs".into()).unwrap();
+        assert_eq!(art.total_polylines(), 1);
+        assert!(art.layers[0].polylines[0].len() >= 2);
+
+        // An id referenced by <use> must not be overwritten.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+          <path id="dot1" d="M 50 50" fill="none" stroke="#000000"/>
+          <use href="#dot1" x="10" y="10"/>
+          <rect x="10" y="10" width="20" height="20" fill="none" stroke="#000000"/>
+        </svg>"##;
+        let art = load_svg_str(svg, 0.05, "ref".into()).unwrap();
+        assert_eq!(art.total_polylines(), 1);
+        assert!(art.layers[0].polylines[0].len() >= 2);
     }
 }

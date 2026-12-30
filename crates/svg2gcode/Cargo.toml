@@ -12,5 +12,7 @@ readme = "README.md"
 config = { workspace = true }
 kurbo = { workspace = true }
 usvg = { workspace = true }
+roxmltree = { workspace = true }
+svgtypes = { workspace = true }
 tiny-skia-path = "0.11"
 anyhow = { workspace = true }
