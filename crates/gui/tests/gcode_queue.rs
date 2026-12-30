@@ -56,8 +56,8 @@ fn load_appends_a_ready_entry_and_locks_generation() {
 
 #[test]
 fn active_gcode_entry_can_be_selected_without_reordering_entries() {
-    let first = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
-    let second = TestFile::new("G21\nG90\nG1 X20 Y-20\n");
+    let first = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
+    let second = TestFile::new("G21\nG90\nG1 X20 Y-20 F100\n");
     let mut queue = GcodeQueue::default();
     assert_eq!(queue.active_index(), None);
     queue.load(first.path(), 100.0, 100.0).expect("load first");
@@ -79,7 +79,7 @@ fn active_gcode_entry_can_be_selected_without_reordering_entries() {
 
 #[test]
 fn out_of_bed_motion_appends_a_warning_entry() {
-    let file = TestFile::new("G21\nG90\nG0 X10 Y10\n");
+    let file = TestFile::new("G21\nG90\nG0 X10 Y10 F100\n");
     let mut queue = GcodeQueue::default();
 
     queue
@@ -94,7 +94,7 @@ fn out_of_bed_motion_appends_a_warning_entry() {
 
 #[test]
 fn unsupported_commands_append_an_error_entry_with_diagnostics() {
-    let file = TestFile::new("G21\nG90\nG0 X10 Y10\nG2 X1 Y1\n");
+    let file = TestFile::new("G21\nG90\nG0 X10 Y10 F100\nG2 X1 Y1\n");
     let mut queue = GcodeQueue::default();
 
     queue
@@ -110,7 +110,7 @@ fn unsupported_commands_append_an_error_entry_with_diagnostics() {
 #[test]
 fn metadata_warnings_mark_an_otherwise_valid_entry_as_warning() {
     let file = TestFile::new(
-        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: wide\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG1 X10 Y-10\n",
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: wide\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG1 X10 Y-10 F100\n",
     );
     let mut queue = GcodeQueue::default();
 
@@ -126,13 +126,13 @@ fn metadata_warnings_mark_an_otherwise_valid_entry_as_warning() {
 
 #[test]
 fn explicit_reload_replaces_the_snapshot_and_revalidates_state() {
-    let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let mut queue = GcodeQueue::default();
     queue
         .load(file.path(), 100.0, 100.0)
         .expect("initial G-code should load");
 
-    std::fs::write(file.path(), "G21\nG90\nG1 X20 Y20\n").expect("change G-code fixture");
+    std::fs::write(file.path(), "G21\nG90\nG1 X20 Y20 F100\n").expect("change G-code fixture");
     assert_eq!(queue.entries()[0].program.moves[0].x, 10.0);
     assert_eq!(queue.entries()[0].state, EntryState::Ready);
 
@@ -145,8 +145,8 @@ fn explicit_reload_replaces_the_snapshot_and_revalidates_state() {
 
 #[test]
 fn delete_and_clear_preserve_order_and_release_lock_when_empty() {
-    let first = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
-    let second = TestFile::new("G21\nG90\nG1 X20 Y-20\n");
+    let first = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
+    let second = TestFile::new("G21\nG90\nG1 X20 Y-20 F100\n");
     let mut queue = GcodeQueue::default();
     queue.load(first.path(), 100.0, 100.0).expect("load first");
     queue
@@ -168,9 +168,9 @@ fn delete_and_clear_preserve_order_and_release_lock_when_empty() {
 
 #[test]
 fn active_gcode_entry_follows_delete_and_clear() {
-    let first = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
-    let second = TestFile::new("G21\nG90\nG1 X20 Y-20\n");
-    let third = TestFile::new("G21\nG90\nG1 X30 Y-30\n");
+    let first = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
+    let second = TestFile::new("G21\nG90\nG1 X20 Y-20 F100\n");
+    let third = TestFile::new("G21\nG90\nG1 X30 Y-30 F100\n");
     let mut queue = GcodeQueue::default();
     queue.load(first.path(), 100.0, 100.0).expect("load first");
     queue
@@ -201,7 +201,7 @@ fn active_gcode_entry_follows_delete_and_clear() {
 
 #[test]
 fn plotter_app_loads_gcode_with_its_bed_settings() {
-    let file = TestFile::new("G21\nG90\nG0 X150 Y-10\n");
+    let file = TestFile::new("G21\nG90\nG0 X150 Y-10 F100\n");
     let mut app = PlotterApp::with_settings(JobSettings {
         machine_width_mm: 100.0,
         machine_height_mm: 100.0,
@@ -226,8 +226,8 @@ fn batch_load_sorts_by_filename_before_appending() {
     std::fs::create_dir_all(&dir).expect("create batch fixture directory");
     let b = dir.join("b.gcode");
     let a = dir.join("a.gcode");
-    std::fs::write(&b, "G21\nG90\nG1 X20 Y-20\n").expect("write b fixture");
-    std::fs::write(&a, "G21\nG90\nG1 X10 Y-10\n").expect("write a fixture");
+    std::fs::write(&b, "G21\nG90\nG1 X20 Y-20 F100\n").expect("write b fixture");
+    std::fs::write(&a, "G21\nG90\nG1 X10 Y-10 F100\n").expect("write a fixture");
     let mut app = PlotterApp::with_settings(JobSettings::default());
 
     app.load_gcode_files(vec![b, a]).expect("load batch");
@@ -252,7 +252,7 @@ fn batch_load_preserves_file_errors_and_continues_in_filename_order() {
     std::fs::create_dir_all(&dir).expect("create batch fixture directory");
     let missing = dir.join("a-missing.gcode");
     let valid = dir.join("b-valid.gcode");
-    std::fs::write(&valid, "G21\nG90\nG1 X20 Y-20\n").expect("write valid fixture");
+    std::fs::write(&valid, "G21\nG90\nG1 X20 Y-20 F100\n").expect("write valid fixture");
     let mut app = PlotterApp::with_settings(JobSettings::default());
 
     app.load_gcode_files(vec![valid, missing.clone()])
@@ -275,8 +275,8 @@ fn batch_load_preserves_file_errors_and_continues_in_filename_order() {
 
 #[test]
 fn run_panel_deletes_and_clears_gcode_entries() {
-    let first = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
-    let second = TestFile::new("G21\nG90\nG1 X20 Y-20\n");
+    let first = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
+    let second = TestFile::new("G21\nG90\nG1 X20 Y-20 F100\n");
     let first_name = first
         .path()
         .file_name()
@@ -339,7 +339,7 @@ fn run_panel_deletes_and_clears_gcode_entries() {
 
 #[test]
 fn run_panel_reloads_a_gcode_snapshot_only_on_request() {
-    let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load initial G-code");
@@ -359,7 +359,7 @@ fn run_panel_reloads_a_gcode_snapshot_only_on_request() {
         .click();
     harness.run_steps(2);
 
-    std::fs::write(file.path(), "G21\nG90\nG1 X20 Y20\n").expect("change G-code fixture");
+    std::fs::write(file.path(), "G21\nG90\nG1 X20 Y20 F100\n").expect("change G-code fixture");
     harness.run_steps(2);
     assert_eq!(
         harness.state().gcode_queue().entries()[0].program.moves[0].x,
@@ -388,7 +388,7 @@ fn run_panel_reloads_a_gcode_snapshot_only_on_request() {
 
 #[test]
 fn run_panel_shows_file_level_error_diagnostics() {
-    let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let path = file.path().to_path_buf();
     let name = file
         .path()
@@ -425,7 +425,7 @@ fn run_panel_shows_file_level_error_diagnostics() {
 
 #[test]
 fn documents_panel_disables_svg_but_keeps_gcode_additive() {
-    let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load initial G-code");
@@ -453,7 +453,7 @@ fn documents_panel_disables_svg_but_keeps_gcode_additive() {
 
 #[test]
 fn machine_panel_locks_generation_except_pen_z_and_manual_controls() {
-    let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load initial G-code");
@@ -498,7 +498,7 @@ fn machine_panel_locks_generation_except_pen_z_and_manual_controls() {
 
 #[test]
 fn pens_panel_disables_pen_library_while_gcode_is_loaded() {
-    let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load initial G-code");
@@ -530,7 +530,7 @@ fn pens_panel_disables_layer_edits_but_keeps_expansion() {
         .join("tests")
         .join("fixtures")
         .join("line.svg");
-    let gcode = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let gcode = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.open_svg(svg);
     app.load_gcode(gcode.path().to_path_buf())
@@ -609,7 +609,7 @@ fn documents_panel_disables_svg_reload_while_gcode_is_loaded() {
         .join("tests")
         .join("fixtures")
         .join("line.svg");
-    let gcode = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let gcode = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.open_svg(svg);
     app.load_gcode(gcode.path().to_path_buf())

@@ -62,7 +62,7 @@ fn text_labels(output: &egui::FullOutput) -> Vec<&str> {
 
 #[test]
 fn gcode_preview_draws_raw_machine_coordinates_and_bed_warnings() {
-    let file = TestFile::new("G21\nG90\nG1 Z5\nG0 X10 Y-10\nG1 Z0\nG1 X20 Y-10\nG0 X30 Y10\n");
+    let file = TestFile::new("G21\nG90\nG1 Z5 F100\nG0 X10 Y-10\nG1 Z0\nG1 X20 Y-10\nG0 X30 Y10\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load G-code fixture");
@@ -97,7 +97,7 @@ fn gcode_preview_draws_raw_machine_coordinates_and_bed_warnings() {
 #[test]
 fn gcode_preview_draws_metadata_bounding_box_and_dimensions() {
     let file = TestFile::new(
-        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 210\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y-20\nG1 X30 Y-40\n",
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 210\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y-20 F100\nG1 X30 Y-40\n",
     );
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
@@ -144,8 +144,9 @@ fn gcode_preview_draws_metadata_bounding_box_and_dimensions() {
 
 #[test]
 fn gcode_preview_classifies_pen_state_from_configured_z_bands() {
-    let file =
-        TestFile::new("G21\nG90\nG1 Z5\nG0 X10 Y-10\nG1 Z6\nG1 X20 Y-10\nG1 Z20\nG1 X30 Y-10\n");
+    let file = TestFile::new(
+        "G21\nG90\nG1 Z5 F100\nG0 X10 Y-10\nG1 Z6\nG1 X20 Y-10\nG1 Z20\nG1 X30 Y-10\n",
+    );
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load G-code fixture");
@@ -188,10 +189,10 @@ fn gcode_preview_classifies_pen_state_from_configured_z_bands() {
 #[test]
 fn gcode_thumbnails_select_the_previewed_entry() {
     let first = TestFile::new(
-        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 10\n; plotte.rs drawing-height-mm: 10\nG21\nG90\nG1 X10 Y-10\n",
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 10\n; plotte.rs drawing-height-mm: 10\nG21\nG90\nG1 X10 Y-10 F100\n",
     );
     let second = TestFile::new(
-        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 20\n; plotte.rs drawing-height-mm: 20\nG21\nG90\nG1 X20 Y-20\n",
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 20\n; plotte.rs drawing-height-mm: 20\nG21\nG90\nG1 X20 Y-20 F100\n",
     );
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(first.path().to_path_buf())

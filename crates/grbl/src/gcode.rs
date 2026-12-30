@@ -272,12 +272,24 @@ pub fn parse(source: &str) -> Result<Program, String> {
                     21 => millimetres = true,
                     90 => absolute = true,
                     0 | 1 => {
-                        if !millimetres || !absolute {
+                        let mut setup_valid = true;
+                        if !millimetres {
                             program.diagnostics.push(Diagnostic {
                                 severity: Severity::Error,
                                 line,
-                                message: "motion requires G21 and G90 setup".into(),
+                                message: "motion requires G21 millimetre units".into(),
                             });
+                            setup_valid = false;
+                        }
+                        if !absolute {
+                            program.diagnostics.push(Diagnostic {
+                                severity: Severity::Error,
+                                line,
+                                message: "motion requires G90 absolute distance mode".into(),
+                            });
+                            setup_valid = false;
+                        }
+                        if !setup_valid {
                             continue;
                         }
                         let kind = if code.number.major() == 0 {
@@ -305,7 +317,19 @@ pub fn parse(source: &str) -> Result<Program, String> {
                                 'X' => next_position[0] = value,
                                 'Y' => next_position[1] = value,
                                 'Z' => next_position[2] = value,
-                                'F' => next_feed = Some(value),
+                                'F' => {
+                                    if value.is_finite() && value > 0.0 {
+                                        next_feed = Some(value);
+                                    } else {
+                                        program.diagnostics.push(Diagnostic {
+                                            severity: Severity::Error,
+                                            line,
+                                            message: "feed rate must be positive and finite".into(),
+                                        });
+                                        valid = false;
+                                        break;
+                                    }
+                                }
                                 letter => {
                                     program.diagnostics.push(Diagnostic {
                                         severity: Severity::Error,
@@ -316,6 +340,14 @@ pub fn parse(source: &str) -> Result<Program, String> {
                                     break;
                                 }
                             }
+                        }
+                        if valid && next_feed.is_none() {
+                            program.diagnostics.push(Diagnostic {
+                                severity: Severity::Error,
+                                line,
+                                message: "motion requires a positive modal feed rate".into(),
+                            });
+                            valid = false;
                         }
                         if valid {
                             position = next_position;

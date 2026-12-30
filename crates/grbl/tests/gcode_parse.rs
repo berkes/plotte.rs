@@ -2,7 +2,7 @@ use plotte_rs_grbl::gcode::{parse, MotionKind, Severity};
 
 #[test]
 fn parses_absolute_linear_moves_without_changing_coordinates() {
-    let program = parse("G21\nG90\nG0 X1 Y-2 Z0\nG1 X3 Y-4 F100\n")
+    let program = parse("G21\nG90\nG0 X1 Y-2 Z0 F100\nG1 X3 Y-4 F100\n")
         .expect("absolute millimetre linear G-code should parse");
 
     assert_eq!(program.moves.len(), 2);
@@ -35,8 +35,8 @@ fn unsupported_command_becomes_a_located_error_diagnostic() {
 
 #[test]
 fn preserves_decimal_coordinates_beyond_f32_precision() {
-    let program =
-        parse("G21\nG90\nG1 X12.345678 Y-0.1234567\n").expect("decimal coordinates should parse");
+    let program = parse("G21\nG90\nG1 X12.345678 Y-0.1234567 F100\n")
+        .expect("decimal coordinates should parse");
 
     assert_eq!(program.moves[0].x, 12.345678);
     assert_eq!(program.moves[0].y, -0.1234567);
@@ -44,24 +44,56 @@ fn preserves_decimal_coordinates_beyond_f32_precision() {
 
 #[test]
 fn motion_requires_absolute_millimetre_setup() {
-    let program = parse("G0 X1\nG21\nG1 X2\nG90\nG1 X3\n")
+    let program = parse("G0 X1 F100\nG21\nG1 X2 F100\nG90\nG1 X3 F100\n")
         .expect("setup errors should be returned as diagnostics");
 
     assert_eq!(program.moves.len(), 1);
     assert_eq!(program.moves[0].x, 3.0);
     assert_eq!(program.moves[0].line, 5);
-    assert_eq!(program.diagnostics.len(), 2);
+    assert_eq!(program.diagnostics.len(), 3);
     assert_eq!(program.diagnostics[0].line, 1);
-    assert_eq!(program.diagnostics[1].line, 3);
+    assert_eq!(program.diagnostics[1].line, 1);
+    assert_eq!(program.diagnostics[2].line, 3);
     assert!(program
         .diagnostics
         .iter()
         .all(|diagnostic| diagnostic.severity == Severity::Error));
+    assert!(program
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message.contains("G21")));
+    assert!(program
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message.contains("G90")));
+}
+
+#[test]
+fn motion_requires_positive_modal_feed() {
+    let program = parse("G21\nG90\nG0 X1\nG1 X2 F100\nG1 X3\nG1 X4 F0\nG1 X5 F-2\nG1 X6\n")
+        .expect("feed errors should be returned as diagnostics");
+
+    assert_eq!(program.moves.len(), 3);
+    assert_eq!(program.moves[0].x, 2.0);
+    assert_eq!(program.moves[1].x, 3.0);
+    assert_eq!(program.moves[1].feed, Some(100.0));
+    assert_eq!(program.moves[2].x, 6.0);
+    assert_eq!(program.moves[2].feed, Some(100.0));
+
+    assert_eq!(program.diagnostics.len(), 3);
+    assert_eq!(program.diagnostics[0].line, 3);
+    assert_eq!(program.diagnostics[1].line, 6);
+    assert_eq!(program.diagnostics[2].line, 7);
+    assert!(program
+        .diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.severity == Severity::Error
+            && diagnostic.message.contains("feed")));
 }
 
 #[test]
 fn captures_m0_program_pauses_with_source_lines() {
-    let program = parse("G21\nG90\nM0\nG1 X1\nM0\n")
+    let program = parse("G21\nG90\nM0\nG1 X1 F100\nM0\n")
         .expect("M0 is part of the supported standalone contract");
 
     assert!(program.diagnostics.is_empty());
@@ -98,7 +130,7 @@ fn unsupported_arguments_become_located_error_diagnostics() {
 
 #[test]
 fn bed_warnings_cover_travel_and_drawing_segments_in_raw_coordinates() {
-    let program = parse("G21\nG90\nG0 X10 Y10\nG1 X20 Y-20\nG1 X30 Y-30\nG1 X40 Y-40\n")
+    let program = parse("G21\nG90\nG0 X10 Y10 F100\nG1 X20 Y-20\nG1 X30 Y-30\nG1 X40 Y-40\n")
         .expect("linear toolpath should parse");
 
     let warnings = program.bed_warnings(100.0, 100.0);
@@ -114,7 +146,7 @@ fn bed_warnings_cover_travel_and_drawing_segments_in_raw_coordinates() {
 
 #[test]
 fn bounding_box_includes_origin_and_all_raw_xy_coordinates() {
-    let program = parse("G21\nG90\nG0 X10 Y10\nG1 X-5 Y-20\nG1 X30 Y-10\n")
+    let program = parse("G21\nG90\nG0 X10 Y10 F100\nG1 X-5 Y-20\nG1 X30 Y-10\n")
         .expect("linear toolpath should parse");
 
     let bounds = program
@@ -132,7 +164,7 @@ fn bounding_box_includes_origin_and_all_raw_xy_coordinates() {
 #[test]
 fn versioned_metadata_overrides_dimensions_at_the_derived_top_left() {
     let program = parse(
-        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 210\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y10\nG1 X30 Y-40\n",
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 210\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y10 F100\nG1 X30 Y-40\n",
     )
     .expect("versioned metadata should parse");
 
@@ -153,7 +185,7 @@ fn versioned_metadata_overrides_dimensions_at_the_derived_top_left() {
 #[test]
 fn malformed_dimensions_fall_back_with_a_located_warning() {
     let program = parse(
-        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: wide\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y10\nG1 X30 Y-40\n",
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: wide\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y10 F100\nG1 X30 Y-40\n",
     )
     .expect("malformed metadata should not reject the toolpath");
 
@@ -174,7 +206,7 @@ fn malformed_dimensions_fall_back_with_a_located_warning() {
 #[test]
 fn incomplete_dimensions_fall_back_with_a_located_warning() {
     let program = parse(
-        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 210\nG21\nG90\nG0 X10 Y10\nG1 X30 Y-40\n",
+        "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 210\nG21\nG90\nG0 X10 Y10 F100\nG1 X30 Y-40\n",
     )
     .expect("incomplete metadata should not reject the toolpath");
 
@@ -193,7 +225,7 @@ fn incomplete_dimensions_fall_back_with_a_located_warning() {
 #[test]
 fn dimensions_without_a_version_fall_back_with_a_located_warning() {
     let program = parse(
-        "; plotte.rs drawing-width-mm: 210\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y10\n",
+        "; plotte.rs drawing-width-mm: 210\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y10 F100\n",
     )
     .expect("unversioned metadata should not reject the toolpath");
 
