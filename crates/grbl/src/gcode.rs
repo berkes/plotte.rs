@@ -314,6 +314,8 @@ pub fn parse(source: &str) -> Result<Program, String> {
                         };
                         let mut next_position = position;
                         let mut next_feed = feed;
+                        let mut has_axis = false;
+                        let mut has_feed = false;
                         let mut valid = true;
                         for argument in code.args {
                             let value = match argument_value(source, &argument) {
@@ -329,10 +331,20 @@ pub fn parse(source: &str) -> Result<Program, String> {
                                 }
                             };
                             match argument.letter.to_ascii_uppercase() {
-                                'X' => next_position[0] = value,
-                                'Y' => next_position[1] = value,
-                                'Z' => next_position[2] = value,
+                                'X' => {
+                                    next_position[0] = value;
+                                    has_axis = true;
+                                }
+                                'Y' => {
+                                    next_position[1] = value;
+                                    has_axis = true;
+                                }
+                                'Z' => {
+                                    next_position[2] = value;
+                                    has_axis = true;
+                                }
                                 'F' => {
+                                    has_feed = true;
                                     if value.is_finite() && value > 0.0 {
                                         next_feed = Some(value);
                                     } else {
@@ -355,6 +367,10 @@ pub fn parse(source: &str) -> Result<Program, String> {
                                     break;
                                 }
                             }
+                        }
+                        if valid && !has_axis && has_feed {
+                            feed = next_feed;
+                            continue;
                         }
                         if valid && kind == MotionKind::Linear && next_feed.is_none() {
                             program.diagnostics.push(Diagnostic {

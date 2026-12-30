@@ -80,7 +80,8 @@ deleted individually, or removed with `Clear queue`.
 
 The temporary parser contract requires `G21` and `G90` before motion.
 Linear `G1` moves also require a positive modal `F`; later moves may inherit
-it. `G0` rapids do not require `F`. Missing setup or linear feed and zero,
+it. `G0` rapids do not require `F`. Feed-only `G0`/`G1` blocks update the
+modal feed without creating a move. Missing setup or linear feed and zero,
 negative or non-finite `F` produce Error diagnostics. Other printer-specific
 semantics are being verified in [#26](https://github.com/berkes/plotte.rs/issues/26).
 

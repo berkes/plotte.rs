@@ -115,6 +115,26 @@ fn rapid_moves_do_not_require_feed_but_linear_moves_do() {
 }
 
 #[test]
+fn feed_only_motion_blocks_update_feed_without_creating_moves() {
+    let program = parse("G21\nG90\nG1 F2500\nG0 F3000\nG1 X3 Y-4\nG1 F0\nG1 X5 Y-6\n")
+        .expect("feed-only blocks should return diagnostics");
+
+    assert_eq!(
+        program.moves.iter().map(|mv| mv.line).collect::<Vec<_>>(),
+        [5, 7]
+    );
+    assert_eq!(program.moves[0].feed, Some(3000.0));
+    assert_eq!(program.moves[1].feed, Some(3000.0));
+    assert_eq!((program.moves[0].x, program.moves[0].y), (3.0, -4.0));
+    assert_eq!((program.moves[1].x, program.moves[1].y), (5.0, -6.0));
+
+    assert_eq!(program.diagnostics.len(), 1);
+    assert_eq!(program.diagnostics[0].severity, Severity::Error);
+    assert_eq!(program.diagnostics[0].line, 6);
+    assert!(program.diagnostics[0].message.contains("feed"));
+}
+
+#[test]
 fn captures_m0_program_pauses_with_source_lines() {
     let program = parse("G21\nG90\nM0\nG1 X1 F100\nM0\n")
         .expect("M0 is part of the supported standalone contract");
