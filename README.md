@@ -35,38 +35,35 @@ The original python version can be found under `./python`.
 4. Do a dry run with no pen (or pen high) on a small test SVG before
    committing to a 3-hour plot.
 
-## Plotting a multi-color SVG
+## Processing a multi-color SVG
 
-1. `Open SVG...` — loading runs in the background, so even huge
-   files keep the app responsive. Paths are grouped into layers by
-   stroke color. (Convert text to paths in Inkscape first:
-   *Path → Object to Path*.)
-2. Units default to inches with a 12 x 12 in paper and artwork, and
-   offsets default to 0 (switchable to millimeters in the size box).
-   `Fit to paper` fills the paper edge-to-edge; or type an exact
-   width/height (aspect ratio locks by default).
-   Offset X/Y positions the artwork relative to the origin. G-code is
-   always emitted in millimeters regardless of display units.
-3. Drag layers to set plot order; untick any you want to skip.
-4. Click `Plot`. Before each layer the pen parks at the origin and a
-   dialog asks you to fit the pen for that color — click OK to draw.
-5. `Pause`/`Resume` use GRBL feed-hold, so they're instant and safe.
-   `Stop` decelerates the machine to a controlled halt first, then
-   resets the board, lifts the pen, and returns the carriage to Home
-   (via homing when available, otherwise via recorded machine
-   coordinates) with the work origin restored -- you can start the
-   next plot immediately.
+1. `Open SVG...` in **Documents** — loading runs in the background.
+   Paths are grouped into layers by stroke color. Convert text to paths
+   in Inkscape first (*Path → Object to Path*).
+2. Check the bed, feeds, pen positions, and parking in **Machine**.
+3. Enable layers and optionally bind pens in **Pens & layers**.
+4. Choose **Process → Process all...** and select an output directory.
+   Enabled layers are written in the background in pen, document, and
+   layer-color order. Each row reports Unprocessed, Processing,
+   Processed, Warning, or Error.
+5. Review the generated entries in **Queue** and the canonical preview.
+   Every file is read back through the G-code parser before it is
+   appended; generation controls stay locked until the queue is cleared.
 
-`Save G-code...` exports the whole job (with `M0` pauses between
-colors) for use with UGS, CNCjs, or any other sender.
+The current **Run** panel still plots the SVG path and retains its
+controls until standalone plotting lands in
+[#25](https://github.com/berkes/plotte.rs/issues/25). `Save G-code...`
+still exports the existing whole job, with `M0` pauses between colors,
+for UGS, CNCjs, or another sender; per-layer processing does not replace
+it.
 
 ## Standalone G-code preview
 
 The sidebar workflow is **Documents**, **Machine**, **Pens & layers**,
-**Queue**, **Run**, and **Session & log**. Documents only loads SVG files.
-The Queue panel owns standalone G-code loading and entry management; Run
-retains the existing SVG plotting and whole-job export until the standalone
-processing and plotting slices in #23 and #25.
+**Process**, **Queue**, **Run**, and **Session & log**. Documents only loads
+SVG files. Process creates standalone files from enabled layers; Queue owns
+standalone G-code loading and entry management. Run retains the existing SVG
+plotting and whole-job export until the standalone plotting slice in #25.
 
 The central preview is driven only by parsed G-code. With no entries it
 shows `Open G-code to see the preview.` even when SVG documents are open;
@@ -77,6 +74,26 @@ Unreadable files stay visible as Error entries and do not abort the rest of
 the batch. The Queue panel shows diagnostics with their source line, or
 `file` for read failures. Entries can be selected for preview, reloaded,
 deleted individually, or removed with `Clear queue`.
+
+### Standalone file format
+
+Each processed layer is a complete job containing modal setup, pen and feed
+commands, parking, an in-file `M0`, drawing moves, and the footer. GRBL `$`
+commands and realtime characters are not embedded. Files are named
+`NNN_source_layer.gcode` with a zero-padded deterministic prefix and sanitized
+source/layer components. Creation uses no-overwrite semantics: a collision
+marks that layer Error, preserves the existing file, and does not stop other
+layers. Successful writes are read back through the parser and appended in the
+same order.
+
+Versioned `; plotte.rs key: value` comments record `source-svg`, `generated-utc`,
+`layer-name`, optional `pen-name`, `color`, and valid optional
+`drawing-width-mm`/`drawing-height-mm`. Motion and machine behavior come from
+the actual G-code, not metadata. The current layer name is its color identity;
+structural SVG layer names remain tracked in
+[#8](https://github.com/berkes/plotte.rs/issues/8). External files may omit
+metadata; malformed recognized dimensions produce a Warning and deterministic
+fallback bounds without changing motion.
 
 The temporary parser contract requires `G21` and `G90` before motion.
 Linear `G1` moves also require a positive modal `F`; later moves may inherit
