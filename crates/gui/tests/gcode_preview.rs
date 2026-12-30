@@ -62,6 +62,30 @@ fn text_labels(output: &egui::FullOutput) -> Vec<&str> {
 }
 
 #[test]
+fn svg_artwork_without_gcode_shows_gcode_empty_state() {
+    let svg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("line.svg");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.open_svg(svg);
+    for _ in 0..100 {
+        app.poll_loader();
+        if app.has_artwork() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(app.has_artwork());
+
+    let output = render(&mut app);
+    let texts = text_labels(&output);
+    assert!(texts.contains(&"Open G-code to see the preview."));
+    assert!(!texts.contains(&"Open an SVG to see the preview."));
+    assert!(!texts.contains(&"0,0"));
+}
+
+#[test]
 fn gcode_preview_draws_raw_machine_coordinates_and_bed_warnings() {
     let file = TestFile::new("G21\nG90\nG1 Z5 F100\nG0 X10 Y-10\nG1 Z0\nG1 X20 Y-10\nG0 X30 Y10\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());

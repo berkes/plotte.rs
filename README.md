@@ -2,7 +2,7 @@
 
 An opinioated, desktop controller for UUNA TEK / iDraw pen plotters (DrawCore boards running GRBL 1.1).
 
-* lets you resize and position the artwork on the paper with preview and simulation.
+* previews standalone G-code with raw machine coordinates and manual path coverage.
 * has workflow to plot multiple files with multiple layers.
 * streams G-code over USB serial.
 * saves G-code per layer.
@@ -26,9 +26,9 @@ The original python version can be found under `./python`.
    your machine moves the opposite way, swap the two Z values.
 3. **Check orientation**: plot a small asymmetric test. If it comes
    out mirrored or rotated, toggle the `Mirror machine X/Y` boxes in
-   the size panel until the plot matches the preview. The preview
-   always shows the true on-paper appearance; mirroring is applied
-   only to the generated G-code.
+   the size panel until the plot matches the intended orientation.
+   Open the generated G-code to inspect its raw machine-coordinate
+   preview; mirroring is applied only to the generated G-code.
 4. Do a dry run with no pen (or pen high) on a small test SVG before
    committing to a 3-hour plot.
 
@@ -58,6 +58,10 @@ The original python version can be found under `./python`.
 colors) for use with UGS, CNCjs, or any other sender.
 
 ## Standalone G-code preview
+
+The central preview is driven only by parsed G-code. With no entries it
+shows `Open G-code to see the preview.` even when SVG documents are open;
+SVG-era artwork previews and hierarchical thumbnails are not used.
 
 `Open G-code...` appends files in filename order. Unreadable files stay
 visible as Error entries and do not abort the rest of the batch. The Run
