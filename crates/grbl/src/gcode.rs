@@ -61,6 +61,7 @@ pub struct Program {
     pub pauses: Vec<Pause>,
     pub diagnostics: Vec<Diagnostic>,
     pub metadata: Metadata,
+    pub origin_unknown: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,6 +91,9 @@ impl BoundingBox {
 
 impl Program {
     pub fn bed_warnings(&self, width: f64, height: f64) -> Vec<BedWarning> {
+        if self.origin_unknown {
+            return Vec::new();
+        }
         let mut warnings = Vec::new();
         let mut start = [0.0, 0.0];
         let outside = |point: [f64; 2]| {
@@ -255,6 +259,7 @@ pub fn parse(source: &str) -> Result<Program, String> {
     };
     let mut program = Program::default();
     let mut position = [0.0; 3];
+    let mut machine_position = None;
     let mut feed = None;
     let mut millimetres = false;
     let mut absolute = false;
@@ -352,6 +357,9 @@ pub fn parse(source: &str) -> Result<Program, String> {
                         if valid {
                             position = next_position;
                             feed = next_feed;
+                            if !program.origin_unknown {
+                                machine_position = Some(position);
+                            }
                             program.moves.push(ToolpathMove {
                                 kind,
                                 x: position[0],
@@ -359,6 +367,48 @@ pub fn parse(source: &str) -> Result<Program, String> {
                                 z: position[2],
                                 feed,
                                 line,
+                            });
+                        }
+                    }
+                    92 if machine_position.is_none() => {
+                        let mut next_position = position;
+                        let mut valid = true;
+                        for argument in code.args {
+                            let value = match argument_value(source, &argument) {
+                                Ok(value) => value,
+                                Err(message) => {
+                                    program.diagnostics.push(Diagnostic {
+                                        severity: Severity::Error,
+                                        line,
+                                        message,
+                                    });
+                                    valid = false;
+                                    break;
+                                }
+                            };
+                            match argument.letter.to_ascii_uppercase() {
+                                'X' => next_position[0] = value,
+                                'Y' => next_position[1] = value,
+                                'Z' => next_position[2] = value,
+                                letter => {
+                                    program.diagnostics.push(Diagnostic {
+                                        severity: Severity::Error,
+                                        line,
+                                        message: format!("unsupported argument {letter}"),
+                                    });
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if valid {
+                            position = next_position;
+                            program.origin_unknown = true;
+                            machine_position = None;
+                            program.diagnostics.push(Diagnostic {
+                                severity: Severity::Warning,
+                                line,
+                                message: "G92 work origin is unknown until a machine position is established; bed warnings are disabled".into(),
                             });
                         }
                     }

@@ -120,6 +120,31 @@ fn gcode_preview_draws_raw_machine_coordinates_and_bed_warnings() {
 }
 
 #[test]
+fn g92_unknown_origin_is_visible_and_disables_bed_warnings() {
+    let file = TestFile::new("G21\nG90\nG92 X0 Y0\nG1 X10 Y20 F100\n");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(file.path().to_path_buf())
+        .expect("load G-code fixture");
+    assert!(app.gcode_queue().entries()[0].program.origin_unknown);
+
+    let output = render(&mut app);
+
+    assert!(text_labels(&output)
+        .iter()
+        .any(|text| text.contains("G92 work origin unknown")));
+    assert!(!output.shapes.iter().any(|clipped| match &clipped.shape {
+        Shape::Rect(rect) => rect.fill == Color32::from_gray(245),
+        _ => false,
+    }));
+    assert!(!output.shapes.iter().any(|clipped| match &clipped.shape {
+        Shape::LineSegment { stroke, .. } => {
+            stroke.color == Color32::RED && stroke.width == 2.0
+        }
+        _ => false,
+    }));
+}
+
+#[test]
 fn gcode_preview_draws_metadata_bounding_box_and_dimensions() {
     let file = TestFile::new(
         "; plotte.rs version: 1\n; plotte.rs drawing-width-mm: 210\n; plotte.rs drawing-height-mm: 297\nG21\nG90\nG0 X10 Y-20 F100\nG1 X30 Y-40\n",

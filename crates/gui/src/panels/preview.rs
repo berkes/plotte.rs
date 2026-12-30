@@ -165,10 +165,11 @@ fn paint_gcode(
 ) {
     let bed_w = settings.machine_width_mm;
     let bed_h = settings.machine_height_mm;
+    let origin_unknown = entry.program.origin_unknown;
     let bounds = entry.program.bounding_box();
     let mut min_x = 0.0_f64;
-    let mut max_x = bed_w;
-    let mut min_y = -bed_h;
+    let mut max_x = if origin_unknown { 0.0 } else { bed_w };
+    let mut min_y = if origin_unknown { 0.0 } else { -bed_h };
     let mut max_y = 0.0_f64;
     if let Some(bounds) = bounds {
         min_x = min_x.min(bounds.min_x);
@@ -199,17 +200,27 @@ fn paint_gcode(
         )
     };
 
-    painter.rect_filled(
-        egui::Rect::from_two_pos(to_screen(0.0, 0.0), to_screen(bed_w, -bed_h)),
-        1.0,
-        egui::Color32::from_gray(245),
-    );
-    painter.rect_stroke(
-        egui::Rect::from_two_pos(to_screen(0.0, 0.0), to_screen(bed_w, -bed_h)),
-        1.0,
-        egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_GRAY),
-        egui::StrokeKind::Middle,
-    );
+    if !origin_unknown {
+        painter.rect_filled(
+            egui::Rect::from_two_pos(to_screen(0.0, 0.0), to_screen(bed_w, -bed_h)),
+            1.0,
+            egui::Color32::from_gray(245),
+        );
+        painter.rect_stroke(
+            egui::Rect::from_two_pos(to_screen(0.0, 0.0), to_screen(bed_w, -bed_h)),
+            1.0,
+            egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_GRAY),
+            egui::StrokeKind::Middle,
+        );
+    } else if show_dimensions {
+        painter.text(
+            egui::pos2(rect.left() + pad as f32, rect.top() + pad as f32),
+            egui::Align2::LEFT_TOP,
+            "G92 work origin unknown — showing work coordinates; bed warnings unavailable",
+            egui::FontId::proportional(12.0),
+            egui::Color32::DARK_GRAY,
+        );
+    }
 
     if let Some(bounds) = bounds {
         let rect = egui::Rect::from_two_pos(

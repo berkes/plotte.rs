@@ -145,6 +145,25 @@ fn bed_warnings_cover_travel_and_drawing_segments_in_raw_coordinates() {
 }
 
 #[test]
+fn g92_with_unknown_starting_position_warns_and_disables_bed_warnings() {
+    let program = parse("G21\nG90\nG92 X0 Y0\nG1 X10 Y20 F100\n")
+        .expect("G92 should be returned in the program diagnostics");
+
+    assert!(!program.diagnostics.iter().any(|diagnostic| {
+        diagnostic.severity == Severity::Error && diagnostic.message.contains("G92")
+    }));
+    let warning = program
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.severity == Severity::Warning && diagnostic.line == 3)
+        .expect("unknown G92 origin should warn");
+    assert!(warning.message.contains("origin"));
+    assert!(program.bed_warnings(100.0, 100.0).is_empty());
+    assert_eq!(program.moves.len(), 1);
+    assert_eq!((program.moves[0].x, program.moves[0].y), (10.0, 20.0));
+}
+
+#[test]
 fn bounding_box_includes_origin_and_all_raw_xy_coordinates() {
     let program = parse("G21\nG90\nG0 X10 Y10 F100\nG1 X-5 Y-20\nG1 X30 Y-10\n")
         .expect("linear toolpath should parse");
