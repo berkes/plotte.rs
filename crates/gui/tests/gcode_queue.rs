@@ -5,6 +5,7 @@ use config::JobSettings;
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
+use grbl::gcode::Severity;
 use gui::app::PlotterApp;
 use gui::gcode_queue::{EntryState, GcodeQueue};
 
@@ -242,6 +243,37 @@ fn batch_load_sorts_by_filename_before_appending() {
 }
 
 #[test]
+fn batch_load_preserves_file_errors_and_continues_in_filename_order() {
+    let id = NEXT_FILE_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "plotte-rs-gcode-errors-{}-{id}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create batch fixture directory");
+    let missing = dir.join("a-missing.gcode");
+    let valid = dir.join("b-valid.gcode");
+    std::fs::write(&valid, "G21\nG90\nG1 X20 Y-20\n").expect("write valid fixture");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+
+    app.load_gcode_files(vec![valid, missing.clone()])
+        .expect("file errors should not abort the batch");
+
+    let entries = app.gcode_queue().entries();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].name, "a-missing.gcode");
+    assert_eq!(entries[0].state, EntryState::Error);
+    assert_eq!(entries[1].name, "b-valid.gcode");
+    assert_eq!(entries[1].state, EntryState::Ready);
+    assert_eq!(entries[1].program.moves.len(), 1);
+
+    let diagnostic = &entries[0].program.diagnostics[0];
+    assert_eq!(diagnostic.severity, Severity::Error);
+    assert_eq!(diagnostic.line, 0);
+    assert!(diagnostic.message.contains(&missing.display().to_string()));
+    std::fs::remove_dir_all(dir).expect("remove batch fixtures");
+}
+
+#[test]
 fn run_panel_deletes_and_clears_gcode_entries() {
     let first = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
     let second = TestFile::new("G21\nG90\nG1 X20 Y-20\n");
@@ -352,6 +384,43 @@ fn run_panel_reloads_a_gcode_snapshot_only_on_request() {
         harness.state().gcode_queue().entries()[0].state,
         EntryState::Warning
     );
+}
+
+#[test]
+fn run_panel_shows_file_level_error_diagnostics() {
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10\n");
+    let path = file.path().to_path_buf();
+    let name = file
+        .path()
+        .file_name()
+        .expect("fixture filename")
+        .to_string_lossy()
+        .into_owned();
+    std::fs::remove_file(&path).expect("remove G-code fixture");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(path.clone())
+        .expect("unreadable file should become an error entry");
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+    harness
+        .query_all_by_label_contains("Run")
+        .next()
+        .expect("Run sidebar button")
+        .click();
+    harness.run_steps(2);
+
+    assert!(harness.query_by_label(&format!("Error {name}")).is_some());
+    let expected = format!("Error file: {}", path.display());
+    harness
+        .query_by_label_contains(&expected)
+        .expect("file-level error reason");
 }
 
 #[test]

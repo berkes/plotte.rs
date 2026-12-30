@@ -3,6 +3,7 @@
 //! enabled layers, with per-entry status and skip.
 
 use eframe::egui;
+use grbl::gcode::Severity;
 use grbl::Command;
 
 use crate::app::{EntryState, PlotterApp};
@@ -90,6 +91,18 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
                 delete_gcode = Some(index);
             }
         });
+        for diagnostic in &entry.program.diagnostics {
+            let severity = match diagnostic.severity {
+                Severity::Error => "Error",
+                Severity::Warning => "Warning",
+            };
+            let location = if diagnostic.line == 0 {
+                "file".to_string()
+            } else {
+                format!("line {}", diagnostic.line)
+            };
+            ui.label(format!("{severity} {location}: {}", diagnostic.message));
+        }
     }
     if let Some(index) = reload_gcode {
         if let Err(error) = app.gcode_queue.reload(index) {

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use grbl::gcode::{parse, BedWarning, Program, Severity};
+use grbl::gcode::{parse, BedWarning, Diagnostic, Program, Severity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryState {
@@ -20,11 +20,24 @@ pub struct GcodeEntry {
     bed_height: f64,
 }
 
+fn error_program(message: String) -> Program {
+    Program {
+        diagnostics: vec![Diagnostic {
+            severity: Severity::Error,
+            line: 0,
+            message,
+        }],
+        ..Program::default()
+    }
+}
+
 impl GcodeEntry {
     fn load(path: &Path, width: f64, height: f64) -> Result<Self, String> {
-        let source = std::fs::read_to_string(path)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        let program = parse(&source)?;
+        let program = match std::fs::read_to_string(path) {
+            Ok(source) => parse(&source)
+                .unwrap_or_else(|error| error_program(format!("{}: {error}", path.display()))),
+            Err(error) => error_program(format!("{}: {error}", path.display())),
+        };
         let bed_warnings = program.bed_warnings(width, height);
         let name = path
             .file_name()
