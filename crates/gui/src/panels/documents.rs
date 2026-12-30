@@ -73,7 +73,8 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
                         reload = Some(i);
                     }
                     let close_btn = ui
-                        .add(
+                        .add_enabled(
+                            !app.processing(),
                             egui::Label::new(egui_phosphor::regular::X).sense(egui::Sense::click()),
                         )
                         .on_hover_text("Close document");

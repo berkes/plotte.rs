@@ -714,7 +714,7 @@ impl PlotterApp {
 
     /// Close a document, keeping the active document stable when possible.
     pub(crate) fn close_document(&mut self, index: usize) {
-        if index >= self.documents.len() {
+        if index >= self.documents.len() || self.processing.is_some() {
             return;
         }
         let doc = self.documents.remove(index);
@@ -1335,5 +1335,23 @@ mod tests {
         let app = app_with_docs(vec![(vec!["#ff0000"], vec![true], vec![None])]);
         assert!(app.build_layer_job(99, 0).is_none());
         assert!(app.build_layer_job(0, 99).is_none());
+    }
+
+    #[test]
+    fn close_document_is_blocked_during_standalone_processing() {
+        let mut app = app_with_docs(vec![(vec!["#ff0000"], vec![true], vec![None])]);
+        let (_sender, receiver) = unbounded();
+        app.processing = Some(ProcessingBatch {
+            generation: 1,
+            receiver,
+            remaining: 1,
+            processed: 0,
+            warnings: 0,
+            errors: 0,
+        });
+
+        app.close_document(0);
+
+        assert_eq!(app.documents.len(), 1);
     }
 }
