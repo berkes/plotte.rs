@@ -24,29 +24,6 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
             }
         }
         ui.end_row();
-        ui.label("G-code");
-        if ui
-            .button(format!(
-                "{}  Open G-code...",
-                egui_phosphor::regular::FOLDER_OPEN
-            ))
-            .clicked()
-        {
-            if let Some(paths) = app
-                .file_dialog()
-                .add_filter("G-code", &["gcode", "nc"])
-                .pick_files()
-            {
-                if let Some(first) = paths.first() {
-                    app.remember_dir(first);
-                }
-                match app.load_gcode_files(paths) {
-                    Ok(()) => app.log("Loaded G-code files"),
-                    Err(error) => app.log(format!("Could not load G-code: {error}")),
-                }
-            }
-        }
-        ui.end_row();
     });
 
     if app.documents.is_empty() {

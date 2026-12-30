@@ -31,6 +31,7 @@ fn smoke_shell_renders_app_name_and_sidebar() {
         "Documents",
         "Machine",
         "Pens & layers",
+        "Queue",
         "Run",
         "Session & log",
     ] {

@@ -59,14 +59,21 @@ colors) for use with UGS, CNCjs, or any other sender.
 
 ## Standalone G-code preview
 
+The sidebar workflow is **Documents**, **Machine**, **Pens & layers**,
+**Queue**, **Run**, and **Session & log**. Documents only loads SVG files.
+The Queue panel owns standalone G-code loading and entry management; Run
+retains the existing SVG plotting and whole-job export until the standalone
+processing and plotting slices in #23 and #25.
+
 The central preview is driven only by parsed G-code. With no entries it
 shows `Open G-code to see the preview.` even when SVG documents are open;
 SVG-era artwork previews and hierarchical thumbnails are not used.
 
-`Open G-code...` appends files in filename order. Unreadable files stay
-visible as Error entries and do not abort the rest of the batch. The Run
-panel shows diagnostics with their source line, or `file` for read failures.
-Entries can be reloaded, deleted individually, or removed with `Clear queue`.
+`Open G-code...` in the Queue panel appends files in filename order.
+Unreadable files stay visible as Error entries and do not abort the rest of
+the batch. The Queue panel shows diagnostics with their source line, or
+`file` for read failures. Entries can be selected for preview, reloaded,
+deleted individually, or removed with `Clear queue`.
 
 The temporary parser contract requires `G21`, `G90` and a positive modal `F`
 before motion; later moves may inherit them. Missing setup or feed and

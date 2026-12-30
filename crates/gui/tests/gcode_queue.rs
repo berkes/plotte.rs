@@ -274,7 +274,7 @@ fn batch_load_preserves_file_errors_and_continues_in_filename_order() {
 }
 
 #[test]
-fn run_panel_deletes_and_clears_gcode_entries() {
+fn queue_panel_deletes_and_clears_gcode_entries() {
     let first = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let second = TestFile::new("G21\nG90\nG1 X20 Y-20 F100\n");
     let first_name = first
@@ -303,9 +303,9 @@ fn run_panel_deletes_and_clears_gcode_entries() {
     );
     harness.run_steps(2);
     harness
-        .query_all_by_label_contains("Run")
+        .query_all_by_label_contains("Queue")
         .next()
-        .expect("Run sidebar button")
+        .expect("Queue sidebar button")
         .click();
     harness.run_steps(2);
 
@@ -335,10 +335,60 @@ fn run_panel_deletes_and_clears_gcode_entries() {
     harness.run_steps(2);
     assert!(harness.state().gcode_queue().entries().is_empty());
     assert!(!harness.state().generation_locked());
+
+    harness
+        .query_all_by_label_contains("Run")
+        .next()
+        .expect("Run sidebar button")
+        .click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("G-code queue").is_none());
+    assert!(harness.query_by_label("Clear queue").is_none());
 }
 
 #[test]
-fn run_panel_reloads_a_gcode_snapshot_only_on_request() {
+fn queue_panel_selects_the_previewed_gcode_entry() {
+    let first = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
+    let second = TestFile::new("G21\nG90\nG1 X20 Y-20 F100\n");
+    let second_name = second
+        .path()
+        .file_name()
+        .expect("fixture filename")
+        .to_string_lossy()
+        .into_owned();
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(first.path().to_path_buf())
+        .expect("load first G-code");
+    app.load_gcode(second.path().to_path_buf())
+        .expect("load second G-code");
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+    harness
+        .query_all_by_label_contains("Queue")
+        .next()
+        .expect("Queue sidebar button")
+        .click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().gcode_queue().active_index(), Some(0));
+
+    harness
+        .query_by_label(&format!("Ready {second_name}"))
+        .expect("second G-code entry")
+        .click();
+    harness.run_steps(2);
+
+    assert_eq!(harness.state().gcode_queue().active_index(), Some(1));
+}
+
+#[test]
+fn queue_panel_reloads_a_gcode_snapshot_only_on_request() {
     let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
@@ -353,9 +403,9 @@ fn run_panel_reloads_a_gcode_snapshot_only_on_request() {
     );
     harness.run_steps(2);
     harness
-        .query_all_by_label_contains("Run")
+        .query_all_by_label_contains("Queue")
         .next()
-        .expect("Run sidebar button")
+        .expect("Queue sidebar button")
         .click();
     harness.run_steps(2);
 
@@ -387,7 +437,7 @@ fn run_panel_reloads_a_gcode_snapshot_only_on_request() {
 }
 
 #[test]
-fn run_panel_shows_file_level_error_diagnostics() {
+fn queue_panel_shows_file_level_error_diagnostics() {
     let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let path = file.path().to_path_buf();
     let name = file
@@ -410,9 +460,9 @@ fn run_panel_shows_file_level_error_diagnostics() {
     );
     harness.run_steps(2);
     harness
-        .query_all_by_label_contains("Run")
+        .query_all_by_label_contains("Queue")
         .next()
-        .expect("Run sidebar button")
+        .expect("Queue sidebar button")
         .click();
     harness.run_steps(2);
 
@@ -424,7 +474,7 @@ fn run_panel_shows_file_level_error_diagnostics() {
 }
 
 #[test]
-fn documents_panel_disables_svg_but_keeps_gcode_additive() {
+fn gcode_loading_is_additive_in_queue_and_absent_from_documents() {
     let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
@@ -444,10 +494,18 @@ fn documents_panel_disables_svg_but_keeps_gcode_additive() {
         .query_by_label_contains("Open SVG...")
         .expect("Open SVG button");
     assert!(svg_button.is_disabled());
+    assert!(harness.query_by_label_contains("Open G-code...").is_none());
+
+    harness
+        .query_all_by_label_contains("Queue")
+        .next()
+        .expect("Queue sidebar button")
+        .click();
+    harness.run_steps(2);
 
     let button = harness
         .query_by_label_contains("Open G-code...")
-        .expect("Open G-code button");
+        .expect("Open G-code button in Queue panel");
     assert!(!button.is_disabled());
 }
 

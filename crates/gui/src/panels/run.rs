@@ -3,7 +3,6 @@
 //! enabled layers, with per-entry status and skip.
 
 use eframe::egui;
-use grbl::gcode::Severity;
 use grbl::Command;
 
 use crate::app::{EntryState, PlotterApp};
@@ -65,58 +64,6 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
         }
     }
 
-    let has_gcode_entries = !app.gcode_queue.entries().is_empty();
-    let mut clear_gcode = false;
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("G-code queue").heading());
-        if ui
-            .add_enabled(has_gcode_entries, egui::Button::new("Clear queue"))
-            .clicked()
-        {
-            clear_gcode = true;
-        }
-    });
-    if !has_gcode_entries {
-        ui.label("No G-code entries");
-    }
-    let mut reload_gcode = None;
-    let mut delete_gcode = None;
-    for (index, entry) in app.gcode_queue.entries().iter().enumerate() {
-        ui.horizontal(|ui| {
-            ui.label(format!("{:?} {}", entry.state, entry.name));
-            if ui.button("Reload").clicked() {
-                reload_gcode = Some(index);
-            }
-            if ui.button("Delete").clicked() {
-                delete_gcode = Some(index);
-            }
-        });
-        for diagnostic in &entry.program.diagnostics {
-            let severity = match diagnostic.severity {
-                Severity::Error => "Error",
-                Severity::Warning => "Warning",
-            };
-            let location = if diagnostic.line == 0 {
-                "file".to_string()
-            } else {
-                format!("line {}", diagnostic.line)
-            };
-            ui.label(format!("{severity} {location}: {}", diagnostic.message));
-        }
-    }
-    if let Some(index) = reload_gcode {
-        if let Err(error) = app.gcode_queue.reload(index) {
-            app.log(format!("Could not reload G-code entry: {error}"));
-        }
-    }
-    if let Some(index) = delete_gcode {
-        if let Err(error) = app.gcode_queue.delete(index) {
-            app.log(format!("Could not delete G-code entry: {error}"));
-        }
-    }
-    if clear_gcode {
-        app.gcode_queue.clear();
-    }
     ui.add_space(8.0);
 
     // Queue view: while a run is active, the live queue with per-entry
