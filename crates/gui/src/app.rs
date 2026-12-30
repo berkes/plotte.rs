@@ -16,6 +16,8 @@ use crate::gcode_queue::GcodeQueue;
 use crate::shell::{self, Step};
 use crate::util::{load_last_dir, state_file, LoadResult};
 
+pub use crate::pen_library::Pen;
+
 /// One open SVG file in the session (issue #3).
 pub(crate) struct Document {
     pub(crate) path: PathBuf,
@@ -28,13 +30,6 @@ pub(crate) struct Document {
     pub(crate) loader: Option<Receiver<LoadResult>>,
     /// Whether the document's layer tree is expanded in the Pens & layers panel.
     pub(crate) expanded: bool,
-}
-
-/// A physical pen in the pen library (issue #2).
-#[derive(Clone)]
-pub(crate) struct Pen {
-    pub(crate) name: String,
-    pub(crate) color: String, // hex
 }
 
 /// Info for the pen-change pause dialog.
@@ -137,6 +132,7 @@ pub struct PlotterApp {
 
     /// The pen library (issue #2).
     pub(crate) pens: Vec<Pen>,
+    pens_path: Option<PathBuf>,
 
     pub(crate) settings: JobSettings,
     /// Last directory used in a file dialog, persisted across runs.
@@ -161,11 +157,18 @@ pub struct PlotterApp {
 
 impl PlotterApp {
     pub fn new() -> Self {
-        Self::with_settings(JobSettings::load_or_default())
+        Self::with_settings_and_pens_path(
+            JobSettings::load_or_default(),
+            crate::pen_library::default_path(),
+        )
     }
 
     pub fn with_settings(settings: JobSettings) -> Self {
-        Self {
+        Self::with_settings_and_pens_path(settings, None)
+    }
+
+    pub fn with_settings_and_pens_path(settings: JobSettings, pens_path: Option<PathBuf>) -> Self {
+        let mut app = Self {
             machine: MachineHandle::spawn(),
             ports: grbl::list_serial_ports(),
             port_sel: 0,
@@ -177,6 +180,7 @@ impl PlotterApp {
             active: 0,
             sim_progress: 1.0,
             pens: Vec::new(),
+            pens_path: None,
             settings,
             last_dir: load_last_dir(),
             console: VecDeque::new(),
@@ -189,7 +193,28 @@ impl PlotterApp {
             gcode_queue: GcodeQueue::default(),
             step: Step::Documents,
             steps_collapsed: false,
+        };
+        if let Some(path) = pens_path {
+            if let Err(error) = app.load_pens_from(&path) {
+                app.log(format!("Could not load pen library: {error}"));
+            }
         }
+        app
+    }
+
+    pub fn pens(&self) -> &[Pen] {
+        &self.pens
+    }
+
+    pub fn load_pens_from(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let pens = crate::pen_library::load(path)?;
+        self.pens = pens;
+        self.pens_path = Some(path.to_path_buf());
+        Ok(())
+    }
+
+    pub fn save_pens_to(&self, path: &std::path::Path) -> Result<(), String> {
+        crate::pen_library::save(path, &self.pens)
     }
 
     pub fn load_gcode(&mut self, path: PathBuf) -> Result<(), String> {
@@ -704,6 +729,14 @@ impl Default for PlotterApp {
 }
 
 impl eframe::App for PlotterApp {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(path) = self.pens_path.clone() {
+            if let Err(error) = self.save_pens_to(&path) {
+                self.log(format!("Could not save pen library: {error}"));
+            }
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Ok(ev) = self.machine.events.try_recv() {
             self.on_event(ev);
@@ -726,7 +759,7 @@ mod tests {
 
     /// Build a PlotterApp with mock documents.
     fn app_with_docs(docs: Vec<DocSpec>) -> PlotterApp {
-        let mut app = PlotterApp::new();
+        let mut app = PlotterApp::with_settings(JobSettings::default());
         for (colors, enabled, pens) in docs {
             let layers: Vec<ColorLayer> = colors
                 .iter()
@@ -760,7 +793,7 @@ mod tests {
 
     #[test]
     fn log_adds_rfc3339_timestamp() {
-        let mut app = PlotterApp::new();
+        let mut app = PlotterApp::with_settings(JobSettings::default());
         app.log("hello");
 
         let entry = app.console.back().expect("log entry");

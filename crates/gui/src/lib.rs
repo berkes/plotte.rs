@@ -4,6 +4,7 @@
 pub mod app;
 pub mod gcode_queue;
 pub mod panels;
+pub mod pen_library;
 pub mod shell;
 pub mod theme;
 pub mod util;

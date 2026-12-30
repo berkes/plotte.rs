@@ -2833,6 +2833,8 @@ dependencies = [
  "plotte-rs-grbl",
  "plotte-rs-svg2gcode",
  "rfd",
+ "serde",
+ "toml",
 ]
 
 [[package]]
