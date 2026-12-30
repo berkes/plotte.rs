@@ -7,6 +7,7 @@ pub(crate) mod machine;
 pub(crate) mod pen_change;
 pub(crate) mod pens;
 pub(crate) mod preview;
+pub(crate) mod process;
 pub(crate) mod queue;
 pub(crate) mod run;
 pub(crate) mod session;

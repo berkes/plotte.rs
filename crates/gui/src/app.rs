@@ -7,13 +7,16 @@ use std::path::PathBuf;
 
 use config::logging;
 use config::{JobSettings, MachineCaps};
-use crossbeam_channel::{unbounded, Receiver};
+use crossbeam_channel::{unbounded, Receiver, TryRecvError};
 use eframe::egui;
 use grbl::{Command, Event, LayerJob, MachineHandle, PlotJob};
 use svg2gcode::{self, Artwork};
 
-use crate::gcode_queue::GcodeQueue;
+use crate::gcode_queue::{EntryState as GcodeEntryState, GcodeQueue};
 use crate::shell::{self, Step};
+use crate::standalone::{
+    process_job, LayerProcess, ProcessJob, ProcessLayer, ProcessResult, ProcessState,
+};
 use crate::util::{load_last_dir, state_file, LoadResult};
 
 /// One open SVG file in the session (issue #3).
@@ -25,6 +28,7 @@ pub(crate) struct Document {
     /// Pen binding per layer, parallel to `artwork.layers`; an index into
     /// `PlotterApp::pens`, or None for "auto" (match by color / layer order).
     pub(crate) layer_pen: Vec<Option<usize>>,
+    pub(crate) process: Vec<LayerProcess>,
     pub(crate) loader: Option<Receiver<LoadResult>>,
     /// Whether the document's layer tree is expanded in the Pens & layers panel.
     pub(crate) expanded: bool,
@@ -120,6 +124,15 @@ impl Document {
     }
 }
 
+struct ProcessingBatch {
+    generation: u64,
+    receiver: Receiver<ProcessResult>,
+    remaining: usize,
+    processed: usize,
+    warnings: usize,
+    errors: usize,
+}
+
 pub struct PlotterApp {
     pub(crate) machine: MachineHandle,
     pub(crate) ports: Vec<(String, String)>,
@@ -152,6 +165,9 @@ pub struct PlotterApp {
     /// The plot queue across all documents (issue #4).
     pub(crate) queue: PlotQueue,
     pub(crate) gcode_queue: GcodeQueue,
+    processing: Option<ProcessingBatch>,
+    process_generation: u64,
+    pub(crate) process_gcode_to: Option<PathBuf>,
 
     /// Currently selected workflow step in the navigation shell.
     pub(crate) step: Step,
@@ -187,6 +203,9 @@ impl PlotterApp {
             save_gcode_to: None,
             queue: PlotQueue::default(),
             gcode_queue: GcodeQueue::default(),
+            processing: None,
+            process_generation: 0,
+            process_gcode_to: None,
             step: Step::Documents,
             steps_collapsed: false,
         }
@@ -206,12 +225,275 @@ impl PlotterApp {
         Ok(())
     }
 
+    pub(crate) fn process_layers(&self) -> Vec<ProcessLayer> {
+        let mut layers = Vec::new();
+        for (doc_index, doc) in self.documents.iter().enumerate() {
+            let Some(artwork) = &doc.artwork else {
+                continue;
+            };
+            for (layer_index, _) in artwork.layers.iter().enumerate() {
+                if !doc.layer_enabled.get(layer_index).copied().unwrap_or(false) {
+                    continue;
+                }
+                layers.push(ProcessLayer {
+                    doc: doc_index,
+                    layer: layer_index,
+                    pen: doc.layer_pen.get(layer_index).copied().flatten(),
+                });
+            }
+        }
+        layers.sort_by_key(|row| {
+            let color = self.documents[row.doc]
+                .artwork
+                .as_ref()
+                .and_then(|artwork| artwork.layers.get(row.layer))
+                .map(|layer| layer.color.clone())
+                .unwrap_or_default();
+            (row.pen.unwrap_or(usize::MAX), row.doc, color, row.layer)
+        });
+        layers
+    }
+
+    pub fn processing(&self) -> bool {
+        self.processing.is_some()
+    }
+
+    pub fn process_all_to(&mut self, directory: PathBuf) -> Result<(), String> {
+        if self.processing.is_some() {
+            return Err("Standalone processing is already running".into());
+        }
+        if self.gcode_queue.generation_locked() {
+            return Err("Clear the G-code queue before processing more layers".into());
+        }
+        let rows = self.process_layers();
+        if rows.is_empty() {
+            return Err("No enabled layers to process".into());
+        }
+
+        self.process_generation += 1;
+        let generation = self.process_generation;
+        let mut jobs = Vec::new();
+        for (index, row) in rows.iter().enumerate() {
+            let doc = &self.documents[row.doc];
+            let artwork = doc.artwork.as_ref().expect("process row has artwork");
+            let layer = &artwork.layers[row.layer];
+            let pen_name = row
+                .pen
+                .and_then(|pen| self.pens.get(pen))
+                .map(|pen| pen.name.clone());
+            jobs.push(ProcessJob {
+                generation,
+                doc: row.doc,
+                layer: row.layer,
+                path: directory.join(svg2gcode::standalone_filename(
+                    index + 1,
+                    &doc.path,
+                    &layer.color,
+                )),
+                artwork_layer: layer.clone(),
+                settings: self.settings.clone(),
+                metadata: svg2gcode::StandaloneMetadata {
+                    source_svg: doc.path.display().to_string(),
+                    generated_utc: String::new(),
+                    layer_name: layer.color.clone(),
+                    pen_name,
+                },
+                drawing_size: Some((artwork.page_w, artwork.page_h)),
+            });
+        }
+        for row in &rows {
+            if let Some(process) = self
+                .documents
+                .get_mut(row.doc)
+                .and_then(|doc| doc.process.get_mut(row.layer))
+            {
+                *process = LayerProcess {
+                    state: ProcessState::Processing,
+                    message: None,
+                };
+            }
+        }
+
+        let (sender, receiver) = unbounded();
+        self.processing = Some(ProcessingBatch {
+            generation,
+            receiver,
+            remaining: jobs.len(),
+            processed: 0,
+            warnings: 0,
+            errors: 0,
+        });
+        std::thread::spawn(move || {
+            for job in jobs {
+                if sender.send(process_job(job)).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(())
+    }
+
+    fn complete_process(&mut self, result: &ProcessResult) -> ProcessState {
+        let (state, message) = match &result.result {
+            Err(error) => (ProcessState::Error, error.clone()),
+            Ok(path) => match self.load_gcode(path.clone()) {
+                Err(error) => (ProcessState::Error, error),
+                Ok(()) => {
+                    let entry = self
+                        .gcode_queue
+                        .entries()
+                        .last()
+                        .expect("successful load appends an entry");
+                    let state = match entry.state {
+                        GcodeEntryState::Ready => ProcessState::Processed,
+                        GcodeEntryState::Warning => ProcessState::Warning,
+                        GcodeEntryState::Error => ProcessState::Error,
+                    };
+                    let mut messages = entry
+                        .program
+                        .diagnostics
+                        .iter()
+                        .map(|diagnostic| diagnostic.message.clone())
+                        .collect::<Vec<_>>();
+                    if !entry.bed_warnings.is_empty() {
+                        messages.push(format!("{} bed warning(s)", entry.bed_warnings.len()));
+                    }
+                    let message = if messages.is_empty() {
+                        path.display().to_string()
+                    } else {
+                        messages.join("; ")
+                    };
+                    (state, message)
+                }
+            },
+        };
+        if let Some(process) = self
+            .documents
+            .get_mut(result.doc)
+            .and_then(|doc| doc.process.get_mut(result.layer))
+        {
+            *process = LayerProcess {
+                state,
+                message: Some(message),
+            };
+        }
+        state
+    }
+
+    fn finish_processing(&mut self) {
+        if let Some(batch) = self.processing.take() {
+            self.log(format!(
+                "Processing finished: {} processed, {} warning, {} error.",
+                batch.processed, batch.warnings, batch.errors
+            ));
+        }
+    }
+
+    pub fn poll_processing(&mut self) {
+        loop {
+            let message = {
+                let Some(batch) = &self.processing else {
+                    return;
+                };
+                batch.receiver.try_recv()
+            };
+            match message {
+                Ok(result) => {
+                    if self
+                        .processing
+                        .as_ref()
+                        .is_none_or(|batch| batch.generation != result.generation)
+                    {
+                        continue;
+                    }
+                    let state = self.complete_process(&result);
+                    let finished = {
+                        let Some(batch) = &mut self.processing else {
+                            return;
+                        };
+                        match state {
+                            ProcessState::Processed => batch.processed += 1,
+                            ProcessState::Warning => batch.warnings += 1,
+                            ProcessState::Error => batch.errors += 1,
+                            ProcessState::Unprocessed | ProcessState::Processing => {}
+                        }
+                        batch.remaining = batch.remaining.saturating_sub(1);
+                        batch.remaining == 0
+                    };
+                    if finished {
+                        self.finish_processing();
+                    }
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    let mut failed = 0;
+                    for doc in &mut self.documents {
+                        for process in &mut doc.process {
+                            if process.state == ProcessState::Processing {
+                                *process = LayerProcess {
+                                    state: ProcessState::Error,
+                                    message: Some("Processing worker stopped".into()),
+                                };
+                                failed += 1;
+                            }
+                        }
+                    }
+                    if let Some(batch) = &mut self.processing {
+                        batch.errors += failed;
+                        batch.remaining = 0;
+                    }
+                    self.finish_processing();
+                    return;
+                }
+            }
+        }
+    }
+
+    fn cancel_processing(&mut self) {
+        if self.processing.take().is_some() {
+            self.process_generation += 1;
+            for doc in &mut self.documents {
+                for process in &mut doc.process {
+                    if process.state == ProcessState::Processing {
+                        *process = LayerProcess::default();
+                    }
+                }
+            }
+        }
+    }
+
+    fn reset_process_states(&mut self) {
+        for doc in &mut self.documents {
+            for process in &mut doc.process {
+                *process = LayerProcess::default();
+            }
+        }
+    }
+
+    pub(crate) fn clear_gcode_queue(&mut self) {
+        self.cancel_processing();
+        self.gcode_queue.clear();
+        self.reset_process_states();
+    }
+
+    pub(crate) fn delete_gcode_entry(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.gcode_queue.entries().len() {
+            return Err(format!("G-code entry {index} does not exist"));
+        }
+        self.cancel_processing();
+        let result = self.gcode_queue.delete(index);
+        if !self.gcode_queue.generation_locked() {
+            self.reset_process_states();
+        }
+        result
+    }
+
     pub fn gcode_queue(&self) -> &GcodeQueue {
         &self.gcode_queue
     }
 
     pub fn generation_locked(&self) -> bool {
-        self.gcode_queue.generation_locked()
+        self.processing.is_some() || self.gcode_queue.generation_locked()
     }
 
     pub fn start_logging(&mut self) {
@@ -234,13 +516,20 @@ impl PlotterApp {
     /// Remember the directory of a chosen path, persisted across runs.
     pub(crate) fn remember_dir(&mut self, path: &std::path::Path) {
         if let Some(dir) = path.parent().filter(|d| d.is_dir()) {
-            self.last_dir = Some(dir.to_path_buf());
-            if let Some(state) = state_file() {
-                if let Some(parent) = state.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let _ = std::fs::write(&state, dir.to_string_lossy().as_bytes());
+            self.remember_folder(dir);
+        }
+    }
+
+    pub(crate) fn remember_folder(&mut self, directory: &std::path::Path) {
+        if !directory.is_dir() {
+            return;
+        }
+        self.last_dir = Some(directory.to_path_buf());
+        if let Some(state) = state_file() {
+            if let Some(parent) = state.parent() {
+                let _ = std::fs::create_dir_all(parent);
             }
+            let _ = std::fs::write(&state, directory.to_string_lossy().as_bytes());
         }
     }
 
@@ -403,6 +692,7 @@ impl PlotterApp {
             artwork: None,
             layer_enabled: Vec::new(),
             layer_pen: Vec::new(),
+            process: Vec::new(),
             loader: Some(rx),
             expanded: true,
         });
@@ -458,6 +748,7 @@ impl PlotterApp {
                                 .position(|p| norm_hex(&p.color) == norm_hex(&l.color))
                         })
                         .collect();
+                    doc.process = art.layers.iter().map(|_| LayerProcess::default()).collect();
                     doc.artwork = Some(art);
                     logs.push(format!(
                         "Loaded {} ({} color(s), {} path(s)).",
@@ -709,6 +1000,7 @@ impl eframe::App for PlotterApp {
             self.on_event(ev);
         }
         self.poll_loader();
+        self.poll_processing();
 
         shell::ui(self, ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -746,11 +1038,13 @@ mod tests {
                 page_w: 10.0,
                 page_h: 10.0,
             };
+            let process = art.layers.iter().map(|_| LayerProcess::default()).collect();
             app.documents.push(Document {
                 path: PathBuf::from("test.svg"),
                 artwork: Some(art),
                 layer_enabled: enabled,
                 layer_pen: pens,
+                process,
                 loader: None,
                 expanded: true,
             });
