@@ -16,9 +16,16 @@ commands and a positive modal feed rate. Later moves inherit the feed;
 missing feed and zero, negative or non-finite `F` produce Error diagnostics.
 This strict temporary contract is tracked in
 [#26](https://github.com/berkes/plotte.rs/issues/26). Unsupported commands
-and malformed input produce located Error diagnostics. Coordinates remain
-raw machine millimetres; bed warnings use
-X `0..width` and Y `-height..0` without applying a safety margin.
+and malformed input produce located Error diagnostics.
+
+`G92` is accepted without creating a move. After an earlier valid move has
+established the machine position, its work offset is applied to subsequent
+machine positions used by bounds and bed warnings; the move's logical XYZ
+values are retained separately. If no machine position is established, the
+program sets `origin_unknown`, emits a located Warning and returns no bed
+warnings rather than guessing an origin. With a known origin, coordinates
+are raw machine millimetres and bed warnings use X `0..width` and Y
+`-height..0` without applying a safety margin.
 
 Versioned metadata uses semicolon-comment key:value pairs:
 
