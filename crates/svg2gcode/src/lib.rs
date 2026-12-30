@@ -17,6 +17,8 @@
 //!   * SVG Y grows downward, machine Y away from the operator.
 //!   * Pen Z is configurable; iDraw reference defaults are Z0.5 RAISED and Z5 DOWN.
 
+use std::path::Path;
+
 use anyhow::{bail, Context};
 use config::JobSettings;
 use kurbo::{Affine, PathEl, Point};
@@ -87,6 +89,14 @@ impl Artwork {
     pub fn total_polylines(&self) -> usize {
         self.layers.iter().map(|l| l.polylines.len()).sum()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandaloneMetadata {
+    pub source_svg: String,
+    pub generated_utc: String,
+    pub layer_name: String,
+    pub pen_name: Option<String>,
 }
 
 /// Recover semantic dots that usvg would drop.
@@ -639,6 +649,71 @@ pub fn footer_gcode(s: &JobSettings) -> Vec<String> {
         format!("G1 Z{} F{}", fmt_num(s.pen_up_z), fmt_num(s.z_feed)),
         park_move_gcode(s),
     ]
+}
+
+fn filename_component(value: &str, fallback: &str) -> String {
+    let mut result = String::new();
+    let mut separator = false;
+    for character in value.chars() {
+        if character.is_ascii_alphanumeric() {
+            if separator && !result.is_empty() {
+                result.push('-');
+            }
+            separator = false;
+            result.push(character.to_ascii_lowercase());
+        } else {
+            separator = true;
+        }
+    }
+    if result.is_empty() {
+        fallback.to_string()
+    } else {
+        result
+    }
+}
+
+pub fn standalone_filename(order: usize, source_svg: &Path, layer_name: &str) -> String {
+    let source = source_svg
+        .file_stem()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_else(|| "svg".into());
+    format!(
+        "{order:03}_{}_{}.gcode",
+        filename_component(&source, "svg"),
+        filename_component(layer_name, "layer")
+    )
+}
+
+fn push_metadata(lines: &mut Vec<String>, key: &str, value: &str) {
+    let value = value.replace(['\r', '\n'], " ");
+    lines.push(format!("; plotte.rs {key}: {value}"));
+}
+
+pub fn standalone_layer_gcode(
+    layer: &ColorLayer,
+    settings: &JobSettings,
+    metadata: &StandaloneMetadata,
+    drawing_size: Option<(f64, f64)>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    push_metadata(&mut lines, "version", "1");
+    push_metadata(&mut lines, "source-svg", &metadata.source_svg);
+    push_metadata(&mut lines, "generated-utc", &metadata.generated_utc);
+    push_metadata(&mut lines, "layer-name", &metadata.layer_name);
+    if let Some(pen_name) = &metadata.pen_name {
+        push_metadata(&mut lines, "pen-name", pen_name);
+    }
+    push_metadata(&mut lines, "color", &layer.color);
+    if let Some((width, height)) = drawing_size {
+        if width.is_finite() && width > 0.0 && height.is_finite() && height > 0.0 {
+            push_metadata(&mut lines, "drawing-width-mm", &fmt_num(width));
+            push_metadata(&mut lines, "drawing-height-mm", &fmt_num(height));
+        }
+    }
+    lines.extend(export_header_gcode(settings));
+    lines.extend(generate_layer_gcode(layer, settings));
+    lines.extend(footer_gcode(settings));
+    lines
 }
 
 /// (count, avg_len_mm) of drawing segments in generated G-code.
