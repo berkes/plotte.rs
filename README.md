@@ -78,9 +78,10 @@ the batch. The Queue panel shows diagnostics with their source line, or
 `file` for read failures. Entries can be selected for preview, reloaded,
 deleted individually, or removed with `Clear queue`.
 
-The temporary parser contract requires `G21`, `G90` and a positive modal `F`
-before motion; later moves may inherit them. Missing setup or feed and
-zero, negative or non-finite `F` produce Error diagnostics. Printer-specific
+The temporary parser contract requires `G21` and `G90` before motion.
+Linear `G1` moves also require a positive modal `F`; later moves may inherit
+it. `G0` rapids do not require `F`. Missing setup or linear feed and zero,
+negative or non-finite `F` produce Error diagnostics. Other printer-specific
 semantics are being verified in [#26](https://github.com/berkes/plotte.rs/issues/26).
 
 `G92` changes the logical work position without moving the pen. When an

@@ -69,8 +69,8 @@ fn motion_requires_absolute_millimetre_setup() {
 }
 
 #[test]
-fn motion_requires_positive_modal_feed() {
-    let program = parse("G21\nG90\nG0 X1\nG1 X2 F100\nG1 X3\nG1 X4 F0\nG1 X5 F-2\nG1 X6\n")
+fn linear_motion_requires_positive_modal_feed() {
+    let program = parse("G21\nG90\nG1 X1\nG1 X2 F100\nG1 X3\nG1 X4 F0\nG1 X5 F-2\nG1 X6\n")
         .expect("feed errors should be returned as diagnostics");
 
     assert_eq!(program.moves.len(), 3);
@@ -89,6 +89,29 @@ fn motion_requires_positive_modal_feed() {
         .iter()
         .all(|diagnostic| diagnostic.severity == Severity::Error
             && diagnostic.message.contains("feed")));
+}
+
+#[test]
+fn rapid_moves_do_not_require_feed_but_linear_moves_do() {
+    let program = parse("G21\nG90\nG0 Z0.5\nG0 X10 Y-10\nG1 X20 Y-10\nG1 X30 Y-10 F2000\n")
+        .expect("rapid and linear feed rules should return diagnostics");
+
+    assert_eq!(program.moves.len(), 3);
+    assert_eq!(
+        program.moves.iter().map(|mv| mv.line).collect::<Vec<_>>(),
+        [3, 4, 6]
+    );
+    assert_eq!(program.moves[0].kind, MotionKind::Rapid);
+    assert_eq!(program.moves[0].feed, None);
+    assert_eq!(program.moves[1].kind, MotionKind::Rapid);
+    assert_eq!(program.moves[1].feed, None);
+    assert_eq!(program.moves[2].kind, MotionKind::Linear);
+    assert_eq!(program.moves[2].feed, Some(2000.0));
+
+    assert_eq!(program.diagnostics.len(), 1);
+    assert_eq!(program.diagnostics[0].severity, Severity::Error);
+    assert_eq!(program.diagnostics[0].line, 5);
+    assert!(program.diagnostics[0].message.contains("feed"));
 }
 
 #[test]
@@ -164,7 +187,7 @@ fn g92_with_unknown_starting_position_warns_and_disables_bed_warnings() {
 }
 
 #[test]
-fn g92_real_world_header_keeps_origin_warning_with_strict_feed_errors() {
+fn g92_real_world_header_keeps_origin_warning_without_rapid_feed_errors() {
     let program = parse(
         "G21\nG90\nG92 X0 Y0\nG21\nG90 F2500\nG0 Z0\nG0 X0.014 Y296.986\nG0 Z5.5\nG1 X0.986 Y296.014 F2500.\n",
     )
@@ -179,16 +202,15 @@ fn g92_real_world_header_keeps_origin_warning_with_strict_feed_errors() {
             && diagnostic.line == 3
             && diagnostic.message.contains("origin")
     }));
-    let error_lines = program
+    assert!(!program
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.severity == Severity::Error)
-        .map(|diagnostic| diagnostic.line)
-        .collect::<Vec<_>>();
-    assert_eq!(error_lines, [6, 7, 8]);
+        .any(|diagnostic| diagnostic.severity == Severity::Error));
     assert!(program.bed_warnings(297.0, 420.0).is_empty());
-    assert_eq!(program.moves.len(), 1);
-    assert_eq!(program.moves[0].line, 9);
+    assert_eq!(
+        program.moves.iter().map(|mv| mv.line).collect::<Vec<_>>(),
+        [6, 7, 8, 9]
+    );
 }
 
 #[test]

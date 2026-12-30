@@ -356,7 +356,7 @@ pub fn parse(source: &str) -> Result<Program, String> {
                                 }
                             }
                         }
-                        if valid && next_feed.is_none() {
+                        if valid && kind == MotionKind::Linear && next_feed.is_none() {
                             program.diagnostics.push(Diagnostic {
                                 severity: Severity::Error,
                                 line,
