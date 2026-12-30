@@ -91,9 +91,9 @@ pub struct JobSettings {
     pub safety_margin_mm: f64,
     /// Preferred corner to park at before/after plotting.
     pub park_corner: ParkCorner,
-    /// Z height with the pen raised (iDraw: Z0 = raised).
+    /// Z height with the pen raised (iDraw reference default: Z0.5).
     pub pen_up_z: f64,
-    /// Z height with the pen on paper (iDraw: ~Z10 = down).
+    /// Z height with the pen on paper (iDraw reference default: Z5).
     pub pen_down_z: f64,
     /// Drawing feed, mm/min.
     pub draw_feed: f64,
@@ -124,11 +124,11 @@ impl Default for JobSettings {
             machine_height_mm: 420.0,
             safety_margin_mm: 5.0,
             park_corner: ParkCorner::default(),
-            pen_up_z: 0.0,
-            pen_down_z: 10.0,
-            draw_feed: 10_000.0,
+            pen_up_z: 0.5,
+            pen_down_z: 5.0,
+            draw_feed: 2_000.0,
             travel_feed: 8_000.0,
-            z_feed: 2_500.0,
+            z_feed: 5_000.0,
             use_rapids: true,
             flatness_mm: 0.05,
             simplify_mm: None,
@@ -196,6 +196,43 @@ impl JobSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_settings_use_idraw_values_without_changing_orientation() {
+        let settings = JobSettings::default();
+
+        assert_eq!(settings.draw_feed, 2_000.0);
+        assert_eq!(settings.travel_feed, 8_000.0);
+        assert_eq!(settings.z_feed, 5_000.0);
+        assert_eq!(settings.pen_up_z, 0.5);
+        assert_eq!(settings.pen_down_z, 5.0);
+        assert_eq!(settings.machine_width_mm, 297.0);
+        assert_eq!(settings.machine_height_mm, 420.0);
+        assert_eq!(settings.park_corner, ParkCorner::TopLeft);
+        assert_eq!(settings.park_position(), (5.0, -5.0));
+        assert!(settings.use_rapids);
+    }
+
+    #[test]
+    fn explicit_saved_values_override_idraw_defaults() {
+        let saved = JobSettings {
+            pen_up_z: 0.0,
+            pen_down_z: 10.0,
+            draw_feed: 10_000.0,
+            travel_feed: 9_000.0,
+            z_feed: 2_500.0,
+            ..JobSettings::default()
+        };
+        let text = toml::to_string_pretty(&saved).expect("serialize saved settings");
+
+        let loaded: JobSettings = toml::from_str(&text).expect("load saved settings");
+
+        assert_eq!(loaded.pen_up_z, 0.0);
+        assert_eq!(loaded.pen_down_z, 10.0);
+        assert_eq!(loaded.draw_feed, 10_000.0);
+        assert_eq!(loaded.travel_feed, 9_000.0);
+        assert_eq!(loaded.z_feed, 2_500.0);
+    }
 
     #[test]
     fn parses_grbl_settings() {

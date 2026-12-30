@@ -532,19 +532,19 @@ fn machine_panel_locks_generation_except_pen_z_and_manual_controls() {
     harness.run_steps(2);
 
     let draw_feed = harness
-        .query_all_by(|node| node.numeric_value() == Some(10000.0))
+        .query_all_by(|node| node.numeric_value() == Some(2000.0))
         .next()
         .expect("draw feed");
     assert!(draw_feed.is_disabled());
 
     let pen_up = harness
-        .query_all_by(|node| node.numeric_value() == Some(0.0))
+        .query_all_by(|node| node.numeric_value() == Some(0.5))
         .next()
         .expect("pen-up Z setting");
     assert!(!pen_up.is_disabled());
     let pen_down = harness
-        .query_all_by(|node| node.numeric_value() == Some(10.0))
-        .next()
+        .query_all_by(|node| node.numeric_value() == Some(5.0))
+        .last()
         .expect("pen-down Z setting");
     assert!(!pen_down.is_disabled());
 

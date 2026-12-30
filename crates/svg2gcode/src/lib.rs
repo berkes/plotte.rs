@@ -15,7 +15,7 @@
 //!
 //! Coordinate conventions (ported from the Python original):
 //!   * SVG Y grows downward, machine Y away from the operator.
-//!   * Z0 is the pen RAISED, larger Z lowers the pen to the paper.
+//!   * Pen Z is configurable; iDraw reference defaults are Z0.5 RAISED and Z5 DOWN.
 
 use anyhow::{bail, Context};
 use config::JobSettings;
@@ -804,11 +804,11 @@ mod tests {
         let layer = &art.layers[0];
         let lines = generate_layer_gcode(layer, &s);
         assert!(lines.iter().any(|l| l == "G21" || l.starts_with("G0 X"))); // travel present
-        assert!(lines.iter().any(|l| l.starts_with("G1 Z10 F2500"))); // pen down
-        assert!(lines.iter().any(|l| l.starts_with("G1 Z0 F2500"))); // pen up
+        assert!(lines.iter().any(|l| l.starts_with("G1 Z5 F5000"))); // pen down
+        assert!(lines.iter().any(|l| l.starts_with("G1 Z0.5 F5000"))); // pen up
         assert!(lines
             .iter()
-            .any(|l| l.starts_with("G1 X") && l.contains(" F10000")));
+            .any(|l| l.starts_with("G1 X") && l.contains(" F2000")));
         let (count, avg) = segment_stats(&lines);
         assert!(count > 0);
         assert!(avg > 0.0);
@@ -880,8 +880,8 @@ mod tests {
         // Travel to the dot, pen down, pen up; no drawing moves.
         assert_eq!(lines.len(), 3, "{lines:?}");
         assert!(lines[0].starts_with("G0 X"), "{}", lines[0]);
-        assert!(lines[1].starts_with("G1 Z10 F2500"), "{}", lines[1]);
-        assert!(lines[2].starts_with("G1 Z0 F2500"), "{}", lines[2]);
+        assert!(lines[1].starts_with("G1 Z5 F5000"), "{}", lines[1]);
+        assert!(lines[2].starts_with("G1 Z0.5 F5000"), "{}", lines[2]);
     }
 
     #[test]
