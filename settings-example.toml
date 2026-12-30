@@ -15,14 +15,16 @@ safety_margin_mm = 5.0
 # "top_left", "top_right", "bottom_left", "bottom_right".
 park_corner = "top_left"
 
-# iDraw/DrawCore Z convention: Z0 = pen raised, larger Z = pen on paper.
-pen_up_z = 0.0
-pen_down_z = 10.0
+# iDraw reference pen positions: Z0.5 = raised, Z5 = on paper.
+# Adjust these for your machine; existing saved values are not overwritten.
+pen_up_z = 0.5
+pen_down_z = 5.0
 
-# Speeds, mm/min. The boards are rated to 12,000; fine nibs like slower.
-draw_feed = 10000.0
+# iDraw reference speeds, mm/min. The boards are rated to 12,000;
+# fine nibs may need slower feeds.
+draw_feed = 2000.0
 travel_feed = 8000.0
-z_feed = 2500.0
+z_feed = 5000.0
 
 # G0 rapids for pen-up travel (false = capped-speed G1 travels).
 use_rapids = true

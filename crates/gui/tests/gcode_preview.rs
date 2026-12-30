@@ -230,7 +230,11 @@ fn gcode_preview_classifies_pen_state_from_configured_z_bands() {
     let file = TestFile::new(
         "G21\nG90\nG1 Z5 F100\nG0 X10 Y-10\nG1 Z6\nG1 X20 Y-10\nG1 Z20\nG1 X30 Y-10\n",
     );
-    let mut app = PlotterApp::with_settings(JobSettings::default());
+    let mut app = PlotterApp::with_settings(JobSettings {
+        pen_up_z: 0.0,
+        pen_down_z: 10.0,
+        ..JobSettings::default()
+    });
     app.load_gcode(file.path().to_path_buf())
         .expect("load G-code fixture");
 
@@ -267,6 +271,42 @@ fn gcode_preview_classifies_pen_state_from_configured_z_bands() {
         })
         .count();
     assert_eq!(markers, 3);
+}
+
+#[test]
+fn gcode_preview_uses_idraw_default_pen_positions() {
+    let file = TestFile::new("G21\nG90\nG1 Z0.5 F100\nG0 X10 Y-10\nG1 Z5\nG1 X20 Y-10\n");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(file.path().to_path_buf())
+        .expect("load G-code fixture");
+
+    let output = render(&mut app);
+    let segments = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::LineSegment { points, stroke } if stroke.width == 1.0 => Some((points, stroke)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    assert!(segments.iter().any(|(points, stroke)| {
+        stroke.color == Color32::GRAY && points[0].x < points[1].x && points[0].y < points[1].y
+    }));
+    assert!(segments.iter().any(|(points, stroke)| {
+        stroke.color == Color32::BLACK
+            && (points[0].y - points[1].y).abs() < 0.01
+            && points[0].x < points[1].x
+    }));
+    let markers = output
+        .shapes
+        .iter()
+        .filter(|clipped| match &clipped.shape {
+            Shape::Circle(circle) => circle.fill == Color32::DARK_GRAY && circle.radius == 3.0,
+            _ => false,
+        })
+        .count();
+    assert_eq!(markers, 2);
 }
 
 #[test]

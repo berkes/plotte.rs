@@ -171,7 +171,8 @@ fn print_event(ev: &Event, interactive: bool) {
                 trim(caps.junction_deviation)
             );
             let cap = caps.feed_cap();
-            if cap > 0.0 && cap < 10_000.0 {
+            let default_draw_feed = JobSettings::default().draw_feed;
+            if cap > 0.0 && cap < default_draw_feed {
                 println!("NOTE: firmware caps feed at {} mm/min.", trim(cap));
             }
         }

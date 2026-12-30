@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use serialport::SerialPort;
 
-use config::MachineCaps;
+use config::{JobSettings, MachineCaps};
 
 pub const BAUD: u32 = 115_200;
 /// GRBL 1.1 serial receive buffer size; streaming keeps
@@ -809,7 +809,10 @@ impl Actor {
         let (pen_up_z, z_feed) = job
             .as_ref()
             .map(|s| (s.job.pen_up_z, s.job.z_feed))
-            .unwrap_or((0.0, 2500.0));
+            .unwrap_or_else(|| {
+                let defaults = JobSettings::default();
+                (defaults.pen_up_z, defaults.z_feed)
+            });
         self.line_wait_ok("$X", OK_TIMEOUT);
         self.line_wait_ok("G90", OK_TIMEOUT);
         self.line_wait_ok(

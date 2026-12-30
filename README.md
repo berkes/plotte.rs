@@ -22,8 +22,11 @@ The original python version can be found under `./python`.
    the origin before every pen change and when the plot finishes. You
    can re-zero anywhere with `Set origin here`.
 2. **Check pen Z direction**: with a pen fitted, click `Pen down` then
-   `Pen up`. Defaults: **Z0 = pen raised, Z10 = pen on paper**. If
-   your machine moves the opposite way, swap the two Z values.
+   `Pen up`. The iDraw reference defaults are **Z0.5 = pen raised and
+   Z5 = pen on paper**. If your machine moves the opposite way, swap
+   the two Z values. Default drawing/travel/Z feeds are
+   **2000/8000/5000 mm/min**. Existing saved configurations keep their
+   saved values; adjust these settings for your machine and pen.
 3. **Check orientation**: plot a small asymmetric test. If it comes
    out mirrored or rotated, toggle the `Mirror machine X/Y` boxes in
    the size panel until the plot matches the intended orientation.
@@ -137,7 +140,7 @@ through tight corners by design (junction deviation, `$11`).
 
 ## Tuning
 
-- **Draw feed**: defaults to 10,000 mm/min; the boards are rated to
+- **Draw feed**: defaults to 2,000 mm/min; the boards are rated to
   12,000. Fine nibs like slower speeds.
 - **Curve quality**: the selector in the size panel sets the maximum
   deviation of straight segments from the true curve (Draft 0.5 mm to
