@@ -128,6 +128,9 @@ fn process_all_writes_reads_back_and_appends_in_deterministic_order() {
         );
         assert_eq!(metadata.get("layer-name"), metadata.get("color"));
         assert!(!metadata.contains_key("pen-name"));
+        let bounds = entry.program.bounding_box().expect("generated bounds");
+        assert_eq!(bounds.width(), 20.0);
+        assert_eq!(bounds.height(), 20.0);
         metadata
             .get("generated-utc")
             .expect("generation timestamp")
