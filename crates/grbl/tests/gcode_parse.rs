@@ -164,6 +164,32 @@ fn g92_with_unknown_starting_position_warns_and_disables_bed_warnings() {
 }
 
 #[test]
+fn g92_applies_offset_after_machine_position_is_established() {
+    let program = parse("G21\nG90\nG1 X90 Y-90 F100\nG92 X0 Y0\nG1 X20 Y-20\n")
+        .expect("established G92 offset should parse");
+
+    assert!(
+        program.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        program.diagnostics
+    );
+    assert!(!program.origin_unknown);
+    assert_eq!(program.moves.len(), 2);
+    assert_eq!(program.moves[1].x, 20.0);
+    assert_eq!(program.moves[1].y, -20.0);
+
+    let warnings = program.bed_warnings(100.0, 100.0);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].line, 5);
+    assert_eq!(warnings[0].start, [90.0, -90.0]);
+    assert_eq!(warnings[0].end, [110.0, -110.0]);
+
+    let bounds = program.bounding_box().expect("offset toolpath bounds");
+    assert_eq!(bounds.max_x, 110.0);
+    assert_eq!(bounds.min_y, -110.0);
+}
+
+#[test]
 fn bounding_box_includes_origin_and_all_raw_xy_coordinates() {
     let program = parse("G21\nG90\nG0 X10 Y10 F100\nG1 X-5 Y-20\nG1 X30 Y-10\n")
         .expect("linear toolpath should parse");

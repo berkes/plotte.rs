@@ -16,6 +16,13 @@ pub struct ToolpathMove {
     pub z: f64,
     pub feed: Option<f64>,
     pub line: usize,
+    pub machine_position: Option<[f64; 3]>,
+}
+
+impl ToolpathMove {
+    pub fn display_position(&self) -> [f64; 3] {
+        self.machine_position.unwrap_or([self.x, self.y, self.z])
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +108,8 @@ impl Program {
         };
 
         for mv in &self.moves {
-            let end = [mv.x, mv.y];
+            let position = mv.display_position();
+            let end = [position[0], position[1]];
             if start != end && (outside(start) || outside(end)) {
                 warnings.push(BedWarning {
                     line: mv.line,
@@ -127,10 +135,11 @@ impl Program {
             max_y: 0.0,
         };
         for mv in &self.moves {
-            bounds.min_x = bounds.min_x.min(mv.x);
-            bounds.min_y = bounds.min_y.min(mv.y);
-            bounds.max_x = bounds.max_x.max(mv.x);
-            bounds.max_y = bounds.max_y.max(mv.y);
+            let position = mv.display_position();
+            bounds.min_x = bounds.min_x.min(position[0]);
+            bounds.min_y = bounds.min_y.min(position[1]);
+            bounds.max_x = bounds.max_x.max(position[0]);
+            bounds.max_y = bounds.max_y.max(position[1]);
         }
         if let Some((width, height)) = self.metadata.drawing_size() {
             bounds.max_x = bounds.min_x + width;
@@ -260,6 +269,7 @@ pub fn parse(source: &str) -> Result<Program, String> {
     let mut program = Program::default();
     let mut position = [0.0; 3];
     let mut machine_position = None;
+    let mut offset = [0.0; 3];
     let mut feed = None;
     let mut millimetres = false;
     let mut absolute = false;
@@ -355,11 +365,19 @@ pub fn parse(source: &str) -> Result<Program, String> {
                             valid = false;
                         }
                         if valid {
+                            let next_machine_position = if program.origin_unknown {
+                                None
+                            } else {
+                                let machine = [
+                                    next_position[0] + offset[0],
+                                    next_position[1] + offset[1],
+                                    next_position[2] + offset[2],
+                                ];
+                                machine_position = Some(machine);
+                                Some(machine)
+                            };
                             position = next_position;
                             feed = next_feed;
-                            if !program.origin_unknown {
-                                machine_position = Some(position);
-                            }
                             program.moves.push(ToolpathMove {
                                 kind,
                                 x: position[0],
@@ -367,10 +385,11 @@ pub fn parse(source: &str) -> Result<Program, String> {
                                 z: position[2],
                                 feed,
                                 line,
+                                machine_position: next_machine_position,
                             });
                         }
                     }
-                    92 if machine_position.is_none() => {
+                    92 => {
                         let mut next_position = position;
                         let mut valid = true;
                         for argument in code.args {
@@ -403,13 +422,22 @@ pub fn parse(source: &str) -> Result<Program, String> {
                         }
                         if valid {
                             position = next_position;
-                            program.origin_unknown = true;
-                            machine_position = None;
-                            program.diagnostics.push(Diagnostic {
-                                severity: Severity::Warning,
-                                line,
-                                message: "G92 work origin is unknown until a machine position is established; bed warnings are disabled".into(),
-                            });
+                            match machine_position {
+                                Some(current) if !program.origin_unknown => {
+                                    for axis in 0..3 {
+                                        offset[axis] = current[axis] - next_position[axis];
+                                    }
+                                }
+                                _ => {
+                                    program.origin_unknown = true;
+                                    machine_position = None;
+                                    program.diagnostics.push(Diagnostic {
+                                        severity: Severity::Warning,
+                                        line,
+                                        message: "G92 work origin is unknown until a machine position is established; bed warnings are disabled".into(),
+                                    });
+                                }
+                            }
                         }
                     }
                     major => {

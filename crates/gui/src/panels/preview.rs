@@ -145,7 +145,7 @@ fn gcode_path_len(entry: &GcodeEntry) -> f64 {
     let mut previous = [0.0; 3];
     let mut total = 0.0;
     for mv in &entry.program.moves {
-        let current = [mv.x, mv.y, mv.z];
+        let current = mv.display_position();
         total += (current[0] - previous[0])
             .hypot(current[1] - previous[1])
             .hypot(current[2] - previous[2]);
@@ -178,10 +178,11 @@ fn paint_gcode(
         max_y = max_y.max(bounds.max_y);
     }
     for mv in &entry.program.moves {
-        min_x = min_x.min(mv.x);
-        max_x = max_x.max(mv.x);
-        min_y = min_y.min(mv.y);
-        max_y = max_y.max(mv.y);
+        let position = mv.display_position();
+        min_x = min_x.min(position[0]);
+        max_x = max_x.max(position[0]);
+        min_y = min_y.min(position[1]);
+        max_y = max_y.max(position[1]);
     }
 
     let size = rect.size();
@@ -261,12 +262,13 @@ fn paint_gcode(
         if budget.is_some_and(|budget| covered >= budget) {
             break;
         }
-        let segment_len = (mv.x - start[0])
-            .hypot(mv.y - start[1])
-            .hypot(mv.z - previous_z);
+        let position = mv.display_position();
+        let segment_len = (position[0] - start[0])
+            .hypot(position[1] - start[1])
+            .hypot(position[2] - previous_z);
         if segment_len <= f64::EPSILON {
-            start = [mv.x, mv.y];
-            previous_z = mv.z;
+            start = [position[0], position[1]];
+            previous_z = position[2];
             continue;
         }
         let fraction = budget.map_or(1.0, |budget| {
@@ -276,11 +278,11 @@ fn paint_gcode(
             break;
         }
         let end = [
-            start[0] + (mv.x - start[0]) * fraction,
-            start[1] + (mv.y - start[1]) * fraction,
+            start[0] + (position[0] - start[0]) * fraction,
+            start[1] + (position[1] - start[1]) * fraction,
         ];
         if start != end {
-            let color = match pen_state(mv.z, settings) {
+            let color = match pen_state(position[2], settings) {
                 PenState::Up => egui::Color32::GRAY,
                 PenState::Down => egui::Color32::BLACK,
                 PenState::Unknown => egui::Color32::DARK_GRAY,
@@ -290,7 +292,7 @@ fn paint_gcode(
                 egui::Stroke::new(if show_dimensions { 1.0_f32 } else { 0.75_f32 }, color),
             );
         }
-        if fraction >= 1.0 && mv.z != previous_z {
+        if fraction >= 1.0 && position[2] != previous_z {
             painter.circle_filled(
                 to_screen(end[0], end[1]),
                 if show_dimensions { 3.0_f32 } else { 1.5_f32 },
@@ -301,8 +303,8 @@ fn paint_gcode(
             break;
         }
         covered += segment_len;
-        start = [mv.x, mv.y];
-        previous_z = mv.z;
+        start = [position[0], position[1]];
+        previous_z = position[2];
     }
     for warning in &entry.bed_warnings {
         painter.line_segment(
