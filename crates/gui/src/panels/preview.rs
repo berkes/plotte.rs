@@ -134,6 +134,16 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
 }
 
 fn gcode_ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.label("Path coverage");
+        ui.add_sized(
+            [160.0, 22.0],
+            egui::Slider::new(&mut app.sim_progress, 0.0..=1.0)
+                .show_value(false)
+                .clamping(egui::SliderClamping::Always),
+        );
+        ui.label(format!("{}%", (app.sim_progress * 100.0).round() as i64));
+    });
     let rect = ui.available_rect_before_wrap();
     let thumb_rect = egui::Rect::from_min_size(
         egui::pos2(rect.right() - THUMB_W, rect.top()),
@@ -152,7 +162,15 @@ fn gcode_canvas_ui(app: &PlotterApp, ui: &mut egui::Ui) {
         return;
     };
     let rect = egui::Rect::from_min_size(ui.cursor().left_top(), ui.available_size());
-    paint_gcode(&ui.painter_at(rect), rect, entry, &app.settings, true, 24.0);
+    paint_gcode(
+        &ui.painter_at(rect),
+        rect,
+        entry,
+        &app.settings,
+        true,
+        24.0,
+        Some(app.sim_progress),
+    );
 }
 
 fn gcode_thumbs_ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
@@ -204,7 +222,7 @@ fn gcode_thumbnail(
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
-    paint_gcode(&painter, rect, entry, settings, false, 4.0);
+    paint_gcode(&painter, rect, entry, settings, false, 4.0, None);
     if active {
         painter.rect_stroke(
             rect,
@@ -237,6 +255,19 @@ fn pen_state(z: f64, settings: &config::JobSettings) -> PenState {
     }
 }
 
+fn gcode_path_len(entry: &GcodeEntry) -> f64 {
+    let mut previous = [0.0; 3];
+    let mut total = 0.0;
+    for mv in &entry.program.moves {
+        let current = [mv.x, mv.y, mv.z];
+        total += (current[0] - previous[0])
+            .hypot(current[1] - previous[1])
+            .hypot(current[2] - previous[2]);
+        previous = current;
+    }
+    total
+}
+
 fn paint_gcode(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -244,6 +275,7 @@ fn paint_gcode(
     settings: &config::JobSettings,
     show_dimensions: bool,
     pad: f64,
+    coverage: Option<f64>,
 ) {
     let bed_w = settings.machine_width_mm;
     let bed_h = settings.machine_height_mm;
@@ -324,10 +356,32 @@ fn paint_gcode(
         }
     }
 
+    let budget = coverage.map(|coverage| coverage * gcode_path_len(entry));
+    let mut covered = 0.0;
     let mut start = [0.0, 0.0];
     let mut previous_z = 0.0;
     for mv in &entry.program.moves {
-        let end = [mv.x, mv.y];
+        if budget.is_some_and(|budget| covered >= budget) {
+            break;
+        }
+        let segment_len = (mv.x - start[0])
+            .hypot(mv.y - start[1])
+            .hypot(mv.z - previous_z);
+        if segment_len <= f64::EPSILON {
+            start = [mv.x, mv.y];
+            previous_z = mv.z;
+            continue;
+        }
+        let fraction = budget.map_or(1.0, |budget| {
+            ((budget - covered) / segment_len).clamp(0.0, 1.0)
+        });
+        if fraction <= 0.0 {
+            break;
+        }
+        let end = [
+            start[0] + (mv.x - start[0]) * fraction,
+            start[1] + (mv.y - start[1]) * fraction,
+        ];
         if start != end {
             let color = match pen_state(mv.z, settings) {
                 PenState::Up => egui::Color32::GRAY,
@@ -339,14 +393,18 @@ fn paint_gcode(
                 egui::Stroke::new(if show_dimensions { 1.0_f32 } else { 0.75_f32 }, color),
             );
         }
-        if mv.z != previous_z {
+        if fraction >= 1.0 && mv.z != previous_z {
             painter.circle_filled(
                 to_screen(end[0], end[1]),
                 if show_dimensions { 3.0_f32 } else { 1.5_f32 },
                 egui::Color32::DARK_GRAY,
             );
         }
-        start = end;
+        if fraction < 1.0 {
+            break;
+        }
+        covered += segment_len;
+        start = [mv.x, mv.y];
         previous_z = mv.z;
     }
     for warning in &entry.bed_warnings {

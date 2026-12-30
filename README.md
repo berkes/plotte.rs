@@ -57,6 +57,26 @@ The original python version can be found under `./python`.
 `Save G-code...` exports the whole job (with `M0` pauses between
 colors) for use with UGS, CNCjs, or any other sender.
 
+## Standalone G-code preview
+
+`Open G-code...` appends files in filename order. Unreadable files stay
+visible as Error entries and do not abort the rest of the batch. The Run
+panel shows diagnostics with their source line, or `file` for read failures.
+Entries can be reloaded, deleted individually, or removed with `Clear queue`.
+
+The temporary parser contract requires `G21`, `G90` and a positive modal `F`
+before motion; later moves may inherit them. Missing setup or feed and
+zero, negative or non-finite `F` produce Error diagnostics. Printer-specific
+semantics are being verified in [#26](https://github.com/berkes/plotte.rs/issues/26).
+
+Preview uses raw machine millimetres: bed X is `0..machine_width` and Y is
+`-machine_height..0`, with out-of-bed segments in red. The manual **Path
+coverage** slider reveals parsed paths and pen up/down markers only. It has
+no playback-speed or travel-time estimates; those are deferred to
+[#27](https://github.com/berkes/plotte.rs/issues/27). Pen state uses the
+nearest editable pen Z within 5 mm, preferring pen-up on ties; out-of-band
+moves remain dark grey.
+
 ## Logging
 
 At startup the GUI writes a live log to a new file named with its UTC

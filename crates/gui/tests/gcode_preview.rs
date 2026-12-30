@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use config::JobSettings;
+use eframe::egui::accesskit::Role;
 use eframe::egui::{self, Color32, Shape};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
@@ -184,6 +185,76 @@ fn gcode_preview_classifies_pen_state_from_configured_z_bands() {
         })
         .count();
     assert_eq!(markers, 3);
+}
+
+#[test]
+fn gcode_coverage_slider_reveals_paths_and_pen_markers_without_timing() {
+    let file =
+        TestFile::new("G21\nG90\nG1 Z0 F100\nG0 X10 Y0\nG1 Z10\nG1 X20 Y0\nG1 Z0\nG0 X30 Y0\n");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(file.path().to_path_buf())
+        .expect("load G-code fixture");
+    let black_length = |output: &egui::FullOutput| {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::LineSegment { points, stroke }
+                    if stroke.color == Color32::BLACK && stroke.width == 1.0 =>
+                {
+                    Some(points[0].distance(points[1]))
+                }
+                _ => None,
+            })
+            .sum::<f32>()
+    };
+    let marker_count = |output: &egui::FullOutput| {
+        output
+            .shapes
+            .iter()
+            .filter(|clipped| match &clipped.shape {
+                Shape::Circle(circle) => circle.fill == Color32::DARK_GRAY && circle.radius == 3.0,
+                _ => false,
+            })
+            .count()
+    };
+
+    let initial = render(&mut app);
+    let full_length = black_length(&initial);
+    assert!(full_length > 0.0);
+    assert_eq!(marker_count(&initial), 2);
+
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Play").is_none());
+    assert_eq!(harness.query_all_by_role(Role::ComboBox).count(), 0);
+
+    harness
+        .query_by_role(Role::Slider)
+        .expect("path coverage slider")
+        .simulate_click();
+    harness.run_steps(2);
+    let progress = harness
+        .query_by_role(Role::Slider)
+        .expect("path coverage slider")
+        .numeric_value()
+        .expect("coverage value");
+    assert!((progress - 0.5).abs() < 0.01);
+
+    let selected = render(harness.state_mut());
+    let partial_length = black_length(&selected);
+    assert!((partial_length - full_length * 0.5).abs() < 1.0);
+    assert_eq!(marker_count(&selected), 1);
+    assert!(!text_labels(&selected)
+        .iter()
+        .any(|text| text.starts_with("est ")));
 }
 
 #[test]
