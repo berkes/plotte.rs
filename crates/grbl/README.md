@@ -13,8 +13,9 @@ for details.
 `grbl::gcode::parse` currently accepts `G21`/`G90` setup, linear `G0`/`G1`
 moves with `X`/`Y`/`Z`/`F`, and `M0` pauses. Motion requires both setup
 commands. Linear `G1` moves also require a positive modal feed rate; later
-moves inherit the feed. `G0` rapids do not require `F`. Missing setup or
-linear feed and zero, negative or non-finite `F` produce Error diagnostics.
+moves inherit the feed. `G0` rapids do not require `F`. Feed-only `G0`/`G1`
+blocks update the modal feed without creating a move. Missing setup or linear
+feed and zero, negative or non-finite `F` produce Error diagnostics.
 This interim contract is tracked in
 [#26](https://github.com/berkes/plotte.rs/issues/26). Unsupported commands
 and malformed input produce located Error diagnostics.
