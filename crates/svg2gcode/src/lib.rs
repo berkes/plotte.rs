@@ -124,9 +124,10 @@ fn puff_semantic_dots(text: &str) -> std::borrow::Cow<'_, str> {
         if !node.is_element() || node.tag_name().name() != "path" {
             continue;
         }
-        if node.ancestors().any(|a| {
-            a.is_element() && DOT_SKIP_ANCESTORS.contains(&a.tag_name().name())
-        }) {
+        if node
+            .ancestors()
+            .any(|a| a.is_element() && DOT_SKIP_ANCESTORS.contains(&a.tag_name().name()))
+        {
             continue;
         }
         let Some(d_attr) = node
