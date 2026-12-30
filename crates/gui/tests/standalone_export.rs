@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use config::JobSettings;
+use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use gui::app::PlotterApp;
@@ -77,9 +78,7 @@ fn wait_for_processing(app: &mut PlotterApp) {
     panic!("standalone processing did not finish");
 }
 
-#[test]
-fn process_all_writes_reads_back_and_appends_in_deterministic_order() {
-    let dir = TestDir::new();
+fn write_two_layer_svg(dir: &TestDir) -> PathBuf {
     let svg = dir.path().join("My drawing.svg");
     std::fs::write(
         &svg,
@@ -89,6 +88,13 @@ fn process_all_writes_reads_back_and_appends_in_deterministic_order() {
 </svg>"##,
     )
     .expect("write SVG fixture");
+    svg
+}
+
+#[test]
+fn process_all_writes_reads_back_and_appends_in_deterministic_order() {
+    let dir = TestDir::new();
+    let svg = write_two_layer_svg(&dir);
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.open_svg(svg.clone());
     wait_for_artwork(&mut app);
@@ -135,6 +141,159 @@ fn process_all_writes_reads_back_and_appends_in_deterministic_order() {
 }
 
 #[test]
+fn process_all_preserves_collisions_and_continues_partial_batches() {
+    let dir = TestDir::new();
+    let svg = write_two_layer_svg(&dir);
+    let collision = dir.path().join("001_my-drawing_0000ff.gcode");
+    std::fs::write(&collision, "original\n").expect("write collision fixture");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.open_svg(svg);
+    wait_for_artwork(&mut app);
+
+    app.process_all_to(dir.path().to_path_buf())
+        .expect("start standalone processing");
+    wait_for_processing(&mut app);
+
+    assert_eq!(
+        std::fs::read_to_string(&collision).expect("read collision fixture"),
+        "original\n"
+    );
+    let entries = app.gcode_queue().entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "002_my-drawing_ff0000.gcode");
+    assert_eq!(entries[0].state, EntryState::Ready);
+
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+    harness
+        .query_all_by_label_contains("Process")
+        .find(|node| node.raw_bounds().is_some_and(|bounds| bounds.x0 < 180.0))
+        .expect("Process sidebar button")
+        .click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Error").is_some());
+    assert!(harness.query_by_label("Processed").is_some());
+}
+
+#[test]
+fn process_all_marks_readback_bed_warnings() {
+    let dir = TestDir::new();
+    let svg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("line.svg");
+    let mut app = PlotterApp::with_settings(JobSettings {
+        machine_width_mm: 10.0,
+        machine_height_mm: 10.0,
+        ..JobSettings::default()
+    });
+    app.open_svg(svg);
+    wait_for_artwork(&mut app);
+
+    app.process_all_to(dir.path().to_path_buf())
+        .expect("start standalone processing");
+    wait_for_processing(&mut app);
+
+    let entries = app.gcode_queue().entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].state, EntryState::Warning);
+    assert!(!entries[0].bed_warnings.is_empty());
+
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+    harness
+        .query_all_by_label_contains("Process")
+        .find(|node| node.raw_bounds().is_some_and(|bounds| bounds.x0 < 180.0))
+        .expect("Process sidebar button")
+        .click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Warning").is_some());
+}
+
+#[test]
+fn process_all_marks_readback_errors() {
+    let dir = TestDir::new();
+    let svg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("line.svg");
+    let mut app = PlotterApp::with_settings(JobSettings {
+        draw_feed: f64::NAN,
+        ..JobSettings::default()
+    });
+    app.open_svg(svg);
+    wait_for_artwork(&mut app);
+
+    app.process_all_to(dir.path().to_path_buf())
+        .expect("start standalone processing");
+    wait_for_processing(&mut app);
+
+    let entries = app.gcode_queue().entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].state, EntryState::Error);
+    assert!(entries[0]
+        .program
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.severity == grbl::gcode::Severity::Error));
+}
+
+#[test]
+fn process_all_excludes_disabled_layers() {
+    let dir = TestDir::new();
+    let svg = write_two_layer_svg(&dir);
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.open_svg(svg);
+    wait_for_artwork(&mut app);
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+    harness
+        .query_all_by_label_contains("Pens & layers")
+        .find(|node| node.raw_bounds().is_some_and(|bounds| bounds.x0 < 180.0))
+        .expect("Pens sidebar button")
+        .click();
+    harness.run_steps(2);
+    harness
+        .query_all_by_role(Role::CheckBox)
+        .last()
+        .expect("layer toggle")
+        .click();
+    harness.run_steps(2);
+
+    harness
+        .state_mut()
+        .process_all_to(dir.path().to_path_buf())
+        .expect("start standalone processing");
+    wait_for_processing(harness.state_mut());
+
+    assert_eq!(harness.state().gcode_queue().entries().len(), 1);
+    assert!(harness.state().gcode_queue().entries()[0]
+        .name
+        .starts_with("001_"));
+}
+
+#[test]
 fn process_panel_shows_preparation_state_and_prevents_duplicate_processing() {
     let dir = TestDir::new();
     let svg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -166,6 +325,31 @@ fn process_panel_shows_preparation_state_and_prevents_duplicate_processing() {
 
     assert!(harness.query_by_label("Processed").is_some());
     assert!(harness
+        .query_by_label_contains("Process all...")
+        .expect("Process all button")
+        .is_disabled());
+
+    harness
+        .query_all_by_label_contains("Queue")
+        .find(|node| node.raw_bounds().is_some_and(|bounds| bounds.x0 < 180.0))
+        .expect("Queue sidebar button")
+        .click();
+    harness.run_steps(2);
+    harness
+        .query_by_label("Clear queue")
+        .expect("Clear queue button")
+        .click();
+    harness.run_steps(2);
+    assert!(harness.state().gcode_queue().entries().is_empty());
+
+    harness
+        .query_all_by_label_contains("Process")
+        .find(|node| node.raw_bounds().is_some_and(|bounds| bounds.x0 < 180.0))
+        .expect("Process sidebar button")
+        .click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Unprocessed").is_some());
+    assert!(!harness
         .query_by_label_contains("Process all...")
         .expect("Process all button")
         .is_disabled());

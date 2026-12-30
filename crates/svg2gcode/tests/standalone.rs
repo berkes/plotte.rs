@@ -45,6 +45,33 @@ fn standalone_layer_contains_metadata_and_complete_job() {
 }
 
 #[test]
+fn standalone_layer_sanitizes_metadata_and_omits_invalid_dimensions() {
+    let layer = ColorLayer {
+        color: "#ff0000".into(),
+        polylines: vec![vec![Point::new(0.0, 0.0)]],
+    };
+    let metadata = StandaloneMetadata {
+        source_svg: "first\nsecond".into(),
+        generated_utc: "2026-12-30T23:00:00Z".into(),
+        layer_name: "#ff0000".into(),
+        pen_name: None,
+    };
+
+    let source = standalone_layer_gcode(
+        &layer,
+        &JobSettings::default(),
+        &metadata,
+        Some((f64::NAN, 297.0)),
+    )
+    .join("\n");
+
+    assert!(source.contains("; plotte.rs source-svg: first second\n"));
+    assert!(!source.contains("drawing-width-mm"));
+    assert!(!source.contains("drawing-height-mm"));
+    assert!(!source.contains("pen-name"));
+}
+
+#[test]
 fn standalone_filename_is_ordered_and_sanitized() {
     assert_eq!(
         standalone_filename(7, Path::new("/tmp/My drawing.svg"), "#ff0000"),
