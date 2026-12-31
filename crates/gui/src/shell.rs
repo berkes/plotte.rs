@@ -69,6 +69,7 @@ pub fn ui(app: &mut PlotterApp, ctx: &egui::Context) {
     egui::TopBottomPanel::bottom("status_bar")
         .exact_height(26.0)
         .show(ctx, |ui| {
+            panels::constrain_width(ui);
             ui.horizontal(|ui| {
                 let name = app
                     .active_document()
@@ -101,6 +102,7 @@ pub fn ui(app: &mut PlotterApp, ctx: &egui::Context) {
         .min_width(rail_width)
         .max_width(rail_width)
         .show(ctx, |ui| {
+            panels::constrain_width(ui);
             // Header: app name on the left, collapse toggle right-aligned.
             // When collapsed to the icon rail, only the toggle is shown.
             ui.allocate_ui(egui::vec2(ui.available_width(), HEADER_H), |ui| {
@@ -139,6 +141,7 @@ pub fn ui(app: &mut PlotterApp, ctx: &egui::Context) {
         .min_width(360.0)
         .max_width(360.0)
         .show(ctx, |ui| {
+            panels::constrain_width(ui);
             ui.allocate_ui(egui::vec2(ui.available_width(), HEADER_H), |ui| {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(app.step.title()).heading());
@@ -164,6 +167,7 @@ pub fn ui(app: &mut PlotterApp, ctx: &egui::Context) {
         });
 
     egui::CentralPanel::default().show(ctx, |ui| {
+        panels::constrain_width(ui);
         panels::preview::ui(app, ui);
     });
 

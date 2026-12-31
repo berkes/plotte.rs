@@ -14,6 +14,14 @@ pub(crate) mod session;
 
 use eframe::egui;
 
+pub(crate) fn constrain_width(ui: &mut egui::Ui) {
+    let width = ui.available_width();
+    ui.set_width(width);
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+    let clip_rect = ui.max_rect();
+    ui.set_clip_rect(clip_rect);
+}
+
 /// A color "pill": a rounded rect filled with the layer's actual color, with
 /// the hex string as its label in a contrasting text color (near-black on
 /// light colors, white on dark ones, by luminance). The hex string is the

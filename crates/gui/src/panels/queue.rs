@@ -50,37 +50,43 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
     let mut select_gcode = None;
     let mut reload_gcode = None;
     let mut delete_gcode = None;
-    for (index, entry) in app.gcode_queue.entries().iter().enumerate() {
-        ui.horizontal(|ui| {
-            if ui
-                .selectable_label(
-                    active_gcode == Some(index),
-                    format!("{:?} {}", entry.state, entry.name),
-                )
-                .clicked()
-            {
-                select_gcode = Some(index);
-            }
-            if ui.button("Reload").clicked() {
-                reload_gcode = Some(index);
-            }
-            if ui.button("Delete").clicked() {
-                delete_gcode = Some(index);
+    egui::Grid::new("gcode_queue_entries")
+        .num_columns(3)
+        .show(ui, |ui| {
+            for (index, entry) in app.gcode_queue.entries().iter().enumerate() {
+                if ui
+                    .selectable_label(
+                        active_gcode == Some(index),
+                        format!("{:?} {}", entry.state, entry.name),
+                    )
+                    .clicked()
+                {
+                    select_gcode = Some(index);
+                }
+                if ui.button("Reload").clicked() {
+                    reload_gcode = Some(index);
+                }
+                if ui.button("Delete").clicked() {
+                    delete_gcode = Some(index);
+                }
+                ui.end_row();
+                for diagnostic in &entry.program.diagnostics {
+                    let severity = match diagnostic.severity {
+                        Severity::Error => "Error",
+                        Severity::Warning => "Warning",
+                    };
+                    let location = if diagnostic.line == 0 {
+                        "file".to_string()
+                    } else {
+                        format!("line {}", diagnostic.line)
+                    };
+                    ui.label(format!("{severity} {location}: {}", diagnostic.message));
+                    ui.label("");
+                    ui.label("");
+                    ui.end_row();
+                }
             }
         });
-        for diagnostic in &entry.program.diagnostics {
-            let severity = match diagnostic.severity {
-                Severity::Error => "Error",
-                Severity::Warning => "Warning",
-            };
-            let location = if diagnostic.line == 0 {
-                "file".to_string()
-            } else {
-                format!("line {}", diagnostic.line)
-            };
-            ui.label(format!("{severity} {location}: {}", diagnostic.message));
-        }
-    }
     if let Some(index) = select_gcode {
         if let Err(error) = app.gcode_queue.select(index) {
             app.log(format!("Could not select G-code entry: {error}"));

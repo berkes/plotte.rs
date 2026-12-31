@@ -299,7 +299,7 @@ pub fn load_svg_str(text: &str, flatness_mm: f64, name: String) -> anyhow::Resul
 
     // Largest layer first (same ordering as the Python original).
     let mut layers: Vec<(String, Vec<Vec<Point>>)> = by_color.into_iter().collect();
-    layers.sort_by_key(|k| k.1.len());
+    layers.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
 
     // Coordinates are millimetres in the SVG's own system: the
     // viewBox origin is the machine origin (0,0).

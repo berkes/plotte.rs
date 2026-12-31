@@ -57,6 +57,22 @@ still exports the existing whole job, with `M0` pauses between colors,
 for UGS, CNCjs, or another sender; per-layer processing does not replace
 it.
 
+## Pen library persistence
+
+Pen names and colors are saved to `pens.toml` when the app exits and loaded on
+the next start. Adding, renaming, recoloring, and removing pens therefore
+survives a restart; layer-to-pen mappings are not persisted. A missing file
+starts with an empty library. A malformed or unreadable file is reported and is
+not overwritten on shutdown.
+
+The separate pen library uses the standard per-user config directory while
+settings discovery remains unchanged until #20:
+
+- Linux: `$XDG_CONFIG_HOME/plotte.rs/pens.toml`, or
+  `~/.config/plotte.rs/pens.toml` when `XDG_CONFIG_HOME` is unset.
+- macOS: `~/Library/Application Support/plotte.rs/pens.toml`.
+- Windows: `%APPDATA%\plotte.rs\pens.toml`.
+
 ## G-code preview
 
 The sidebar workflow is **Documents**, **Machine**, **Pens & layers**,

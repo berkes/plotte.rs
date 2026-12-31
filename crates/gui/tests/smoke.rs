@@ -1,6 +1,7 @@
 //! Smoke test: launch the GUI headlessly and verify the shell renders
 //! the app name and sidebar step buttons.
 
+use config::JobSettings;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use gui::app::PlotterApp;
@@ -13,7 +14,7 @@ fn smoke_shell_renders_app_name_and_sidebar() {
             gui::theme::install_icons(ctx);
             gui::shell::ui(app, ctx);
         },
-        PlotterApp::new(),
+        PlotterApp::with_settings(JobSettings::default()),
     );
 
     // Run a few frames so the UI is fully laid out.
