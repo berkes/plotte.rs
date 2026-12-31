@@ -138,6 +138,38 @@ impl Default for JobSettings {
     }
 }
 
+fn default_config_dir_for(
+    os: &str,
+    xdg_config_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+    appdata: Option<std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
+    match os {
+        "macos" => home.map(|home| {
+            std::path::PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("plotte.rs")
+        }),
+        "windows" => appdata.map(|dir| std::path::PathBuf::from(dir).join("plotte.rs")),
+        _ => {
+            let config = xdg_config_home
+                .map(std::path::PathBuf::from)
+                .or_else(|| home.map(|home| std::path::PathBuf::from(home).join(".config")))?;
+            Some(config.join("plotte.rs"))
+        }
+    }
+}
+
+pub fn default_config_dir() -> Option<std::path::PathBuf> {
+    default_config_dir_for(
+        std::env::consts::OS,
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+        std::env::var_os("APPDATA"),
+    )
+}
+
 impl JobSettings {
     /// Machine coordinates of the park (start) position: the selected
     /// corner inset by the safety margin. Machine origin (0,0) is the
@@ -312,6 +344,31 @@ mod tests {
 
         assert!(loaded.logging_enabled);
         assert_eq!(loaded.log_dir, None);
+    }
+
+    #[test]
+    fn default_config_dir_uses_os_standard_locations() {
+        let os = |value: &str| Some(std::ffi::OsString::from(value));
+
+        assert_eq!(
+            default_config_dir_for("linux", os("/xdg/config"), os("/home/me"), None),
+            Some(std::path::PathBuf::from("/xdg/config/plotte.rs"))
+        );
+        assert_eq!(
+            default_config_dir_for("linux", None, os("/home/me"), None),
+            Some(std::path::PathBuf::from("/home/me/.config/plotte.rs"))
+        );
+        assert_eq!(
+            default_config_dir_for("macos", None, os("/Users/me"), None),
+            Some(std::path::PathBuf::from(
+                "/Users/me/Library/Application Support/plotte.rs"
+            ))
+        );
+        assert_eq!(
+            default_config_dir_for("windows", None, None, os(r"C:\Users\me\AppData\Roaming")),
+            Some(std::path::PathBuf::from(r"C:\Users\me\AppData\Roaming").join("plotte.rs"))
+        );
+        assert_eq!(default_config_dir_for("linux", None, None, None), None);
     }
 
     #[test]
