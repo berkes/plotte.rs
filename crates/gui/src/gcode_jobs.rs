@@ -55,11 +55,16 @@ pub struct GcodeJob {
     pub drawing_size: Option<(f64, f64)>,
 }
 
+/// Outcome of writing and validating one generated G-code job.
 #[derive(Debug)]
 pub struct GcodeJobResult {
+    /// Identifier shared by all jobs in one processing batch.
     pub generation: u64,
+    /// Source document index.
     pub doc: usize,
+    /// Source layer index.
     pub layer: usize,
+    /// Validated queue entry, or the file creation error.
     pub result: Result<GcodeEntry, String>,
 }
 
@@ -77,6 +82,7 @@ pub fn write_new(path: &Path, lines: &[String]) -> std::io::Result<()> {
     result
 }
 
+/// Generate, write, read back, and validate one G-code job.
 pub fn run_gcode_job(job: GcodeJob) -> GcodeJobResult {
     let GcodeJob {
         generation,

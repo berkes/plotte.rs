@@ -6,19 +6,29 @@ use grbl::gcode::{parse, BedWarning, Diagnostic, Program, Severity};
 
 use crate::gcode_preview::{PreviewPreparation, PreviewSettings};
 
+/// Validation state of one G-code queue entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryState {
+    /// The snapshot has no errors or warnings.
     Ready,
+    /// The snapshot has warnings but no errors.
     Warning,
+    /// The snapshot has at least one error.
     Error,
 }
 
+/// One source file and the validated snapshot used by preview and plotting.
 #[derive(Debug, Clone)]
 pub struct GcodeEntry {
+    /// Source path used by an explicit reload.
     pub path: PathBuf,
+    /// File name shown in the queue.
     pub name: String,
+    /// Validation state of the snapshot.
     pub state: EntryState,
+    /// Canonical parsed program.
     pub program: Program,
+    /// Out-of-bed segments found during validation.
     pub bed_warnings: Vec<BedWarning>,
     bed_width: f64,
     bed_height: f64,
@@ -88,6 +98,7 @@ impl GcodeEntry {
     }
 }
 
+/// G-code entries in load order, with one active preview selection.
 #[derive(Debug, Default)]
 pub struct GcodeQueue {
     entries: Vec<GcodeEntry>,
@@ -97,6 +108,7 @@ pub struct GcodeQueue {
 }
 
 impl GcodeQueue {
+    /// Read, validate, and append one entry synchronously.
     pub fn load(&mut self, path: &Path, width: f64, height: f64) -> Result<(), String> {
         self.push(GcodeEntry::read(path, width, height));
         Ok(())
@@ -166,6 +178,7 @@ impl GcodeQueue {
         Some((&self.entries[index], self.preview_cache.get(&id)?))
     }
 
+    /// Select an entry for the central preview.
     pub fn select(&mut self, index: usize) -> Result<(), String> {
         if index >= self.entries.len() {
             return Err(format!("G-code entry {index} does not exist"));
@@ -174,6 +187,7 @@ impl GcodeQueue {
         Ok(())
     }
 
+    /// Replace an entry from its source path synchronously.
     pub fn reload(&mut self, index: usize) -> Result<(), String> {
         let (id, path, width, height) = self.reload_target(index)?;
         let replacement = GcodeEntry::read(&path, width, height);
@@ -181,6 +195,7 @@ impl GcodeQueue {
         Ok(())
     }
 
+    /// Delete an entry and keep the active selection on a surviving neighbor.
     pub fn delete(&mut self, index: usize) -> Result<(), String> {
         if index >= self.entries.len() {
             return Err(format!("G-code entry {index} does not exist"));
@@ -197,6 +212,7 @@ impl GcodeQueue {
         Ok(())
     }
 
+    /// Remove every entry and its cached preview preparation.
     pub fn clear(&mut self) {
         self.entries.clear();
         self.active = None;
@@ -207,18 +223,22 @@ impl GcodeQueue {
         self.entries.get(index).map(|entry| entry.id)
     }
 
+    /// Return entries in load order.
     pub fn entries(&self) -> &[GcodeEntry] {
         &self.entries
     }
 
+    /// Return the selected entry index, if the queue is non-empty.
     pub fn active_index(&self) -> Option<usize> {
         self.active
     }
 
+    /// Return the selected entry, if the queue is non-empty.
     pub fn active_entry(&self) -> Option<&GcodeEntry> {
         self.active.and_then(|index| self.entries.get(index))
     }
 
+    /// Return whether queue entries lock generation settings.
     pub fn generation_locked(&self) -> bool {
         !self.entries.is_empty()
     }

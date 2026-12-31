@@ -118,6 +118,7 @@ impl Document {
     }
 }
 
+/// Desktop application state and machine coordination.
 pub struct PlotterApp {
     pub(crate) machine: MachineHandle,
     pub(crate) ports: Vec<(String, String)>,
