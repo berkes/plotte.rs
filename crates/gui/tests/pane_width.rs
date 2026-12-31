@@ -147,6 +147,14 @@ fn long_gcode_queue_entry_names_stay_inside_the_step_panel() {
     std::fs::write(&gcode, "G21\nG90\nG1 X10 Y-10 F100\n").expect("write G-code fixture");
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode_files(vec![gcode]).expect("load G-code file");
+    for _ in 0..100 {
+        app.poll_gcode_loading();
+        if !app.gcode_loading() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!app.gcode_loading());
     let mut harness = harness(app);
     harness
         .query_all_by_label_contains("Queue")

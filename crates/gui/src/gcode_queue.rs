@@ -18,6 +18,8 @@ pub struct GcodeEntry {
     pub bed_warnings: Vec<BedWarning>,
     bed_width: f64,
     bed_height: f64,
+    id: u64,
+    pub(crate) reloading: bool,
 }
 
 fn error_program(message: String) -> Program {
@@ -32,7 +34,7 @@ fn error_program(message: String) -> Program {
 }
 
 impl GcodeEntry {
-    fn load(path: &Path, width: f64, height: f64) -> Result<Self, String> {
+    pub(crate) fn read(path: &Path, width: f64, height: f64) -> Self {
         let program = match std::fs::read_to_string(path) {
             Ok(source) => parse(&source)
                 .unwrap_or_else(|error| error_program(format!("{}: {error}", path.display()))),
@@ -59,7 +61,7 @@ impl GcodeEntry {
         } else {
             EntryState::Ready
         };
-        Ok(Self {
+        Self {
             path: path.to_path_buf(),
             name,
             state,
@@ -67,7 +69,9 @@ impl GcodeEntry {
             bed_warnings,
             bed_width: width,
             bed_height: height,
-        })
+            id: 0,
+            reloading: false,
+        }
     }
 }
 
@@ -75,15 +79,55 @@ impl GcodeEntry {
 pub struct GcodeQueue {
     entries: Vec<GcodeEntry>,
     active: Option<usize>,
+    next_entry_id: u64,
 }
 
 impl GcodeQueue {
     pub fn load(&mut self, path: &Path, width: f64, height: f64) -> Result<(), String> {
-        self.entries.push(GcodeEntry::load(path, width, height)?);
+        self.push(GcodeEntry::read(path, width, height));
+        Ok(())
+    }
+
+    pub(crate) fn push(&mut self, mut entry: GcodeEntry) {
+        self.next_entry_id += 1;
+        entry.id = self.next_entry_id;
+        entry.reloading = false;
+        self.entries.push(entry);
         if self.active.is_none() {
             self.active = Some(0);
         }
-        Ok(())
+    }
+
+    pub(crate) fn reload_target(&self, index: usize) -> Result<(u64, PathBuf, f64, f64), String> {
+        let entry = self
+            .entries
+            .get(index)
+            .ok_or_else(|| format!("G-code entry {index} does not exist"))?;
+        if entry.reloading {
+            return Err(format!("G-code entry {index} is already reloading"));
+        }
+        Ok((
+            entry.id,
+            entry.path.clone(),
+            entry.bed_width,
+            entry.bed_height,
+        ))
+    }
+
+    pub(crate) fn set_reloading(&mut self, id: u64, reloading: bool) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+            entry.reloading = reloading;
+        }
+    }
+
+    pub(crate) fn replace(&mut self, id: u64, mut entry: GcodeEntry) -> bool {
+        let Some(index) = self.entries.iter().position(|entry| entry.id == id) else {
+            return false;
+        };
+        entry.id = id;
+        entry.reloading = false;
+        self.entries[index] = entry;
+        true
     }
 
     pub fn select(&mut self, index: usize) -> Result<(), String> {
@@ -95,12 +139,9 @@ impl GcodeQueue {
     }
 
     pub fn reload(&mut self, index: usize) -> Result<(), String> {
-        let entry = self
-            .entries
-            .get(index)
-            .ok_or_else(|| format!("G-code entry {index} does not exist"))?;
-        let replacement = GcodeEntry::load(&entry.path, entry.bed_width, entry.bed_height)?;
-        self.entries[index] = replacement;
+        let (id, path, width, height) = self.reload_target(index)?;
+        let replacement = GcodeEntry::read(&path, width, height);
+        self.replace(id, replacement);
         Ok(())
     }
 
@@ -122,6 +163,10 @@ impl GcodeQueue {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.active = None;
+    }
+
+    pub(crate) fn entry_id(&self, index: usize) -> Option<u64> {
+        self.entries.get(index).map(|entry| entry.id)
     }
 
     pub fn entries(&self) -> &[GcodeEntry] {

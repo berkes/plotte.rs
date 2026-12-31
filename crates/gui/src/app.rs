@@ -13,6 +13,7 @@ use grbl::{Command, Event, LayerJob, MachineHandle, PlotJob};
 use svg2gcode::{self, Artwork};
 
 use crate::gcode_jobs::{GcodeJobBatch, GcodeJobProgress};
+use crate::gcode_loading::GcodeLoading;
 use crate::gcode_queue::GcodeQueue;
 use crate::shell::{self, Step};
 use crate::util::{load_last_dir, state_file, LoadResult};
@@ -150,6 +151,7 @@ pub struct PlotterApp {
     /// The plot queue across all documents (issue #4).
     pub(crate) queue: PlotQueue,
     pub(crate) gcode_queue: GcodeQueue,
+    pub(crate) gcode_loading: GcodeLoading,
     pub(crate) processing: Option<GcodeJobBatch>,
     pub(crate) process_generation: u64,
     pub(crate) process_gcode_to: Option<PathBuf>,
@@ -196,6 +198,7 @@ impl PlotterApp {
             save_gcode_to: None,
             queue: PlotQueue::default(),
             gcode_queue: GcodeQueue::default(),
+            gcode_loading: GcodeLoading::default(),
             processing: None,
             process_generation: 0,
             process_gcode_to: None,
@@ -225,26 +228,45 @@ impl PlotterApp {
         crate::pen_library::save(path, &self.pens)
     }
 
+    /// Start loading one G-code file without blocking the UI thread.
     pub fn load_gcode(&mut self, path: PathBuf) -> Result<(), String> {
-        let width = self.settings.machine_width_mm;
-        let height = self.settings.machine_height_mm;
-        self.gcode_queue.load(&path, width, height)
+        self.load_gcode_files(vec![path])
     }
 
+    /// Start loading G-code files in filename order without blocking the UI thread.
     pub fn load_gcode_files(&mut self, mut paths: Vec<PathBuf>) -> Result<(), String> {
         paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
-        for path in paths {
-            self.load_gcode(path)?;
-        }
-        Ok(())
+        let width = self.settings.machine_width_mm;
+        let height = self.settings.machine_height_mm;
+        self.gcode_loading.start_batch(paths, width, height)
     }
 
+    /// Start replacing one entry's validated snapshot without blocking the UI thread.
+    pub fn reload_gcode(&mut self, index: usize) -> Result<(), String> {
+        self.gcode_loading
+            .start_reload(&mut self.gcode_queue, index)
+    }
+
+    /// Append completed G-code batches whose earlier selections have finished.
+    pub fn poll_gcode_loading(&mut self) {
+        self.gcode_loading.poll(&mut self.gcode_queue);
+    }
+
+    /// Return whether any G-code batch is still loading or waiting to append.
+    pub fn gcode_loading(&self) -> bool {
+        self.gcode_loading.is_loading()
+    }
+
+    /// Return the validated G-code entries in queue order.
     pub fn gcode_queue(&self) -> &GcodeQueue {
         &self.gcode_queue
     }
 
+    /// Return whether processing or G-code entries lock generation settings.
     pub fn generation_locked(&self) -> bool {
-        self.processing.is_some() || self.gcode_queue.generation_locked()
+        self.processing.is_some()
+            || self.gcode_loading.is_loading()
+            || self.gcode_queue.generation_locked()
     }
 
     pub fn start_logging(&mut self) {
@@ -763,6 +785,7 @@ impl eframe::App for PlotterApp {
             self.on_event(ev);
         }
         self.poll_loader();
+        self.poll_gcode_loading();
         self.poll_processing();
 
         shell::ui(self, ctx);

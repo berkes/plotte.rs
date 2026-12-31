@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod gcode_jobs;
+mod gcode_loading;
 pub mod gcode_queue;
 pub mod panels;
 pub mod pen_library;

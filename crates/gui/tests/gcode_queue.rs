@@ -35,6 +35,17 @@ impl Drop for TestFile {
     }
 }
 
+fn wait_for_gcode(app: &mut PlotterApp) {
+    for _ in 0..100 {
+        app.poll_gcode_loading();
+        if !app.gcode_loading() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("G-code loading did not finish");
+}
+
 #[test]
 fn load_appends_a_ready_entry_and_locks_generation() {
     let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
@@ -210,12 +221,56 @@ fn plotter_app_loads_gcode_with_its_bed_settings() {
     assert!(!app.generation_locked());
 
     app.load_gcode(file.path().to_path_buf())
-        .expect("application should load G-code");
+        .expect("application should start loading G-code");
+    assert!(app.gcode_loading());
+    assert!(app.gcode_queue().entries().is_empty());
 
+    wait_for_gcode(&mut app);
+
+    assert!(!app.gcode_loading());
     assert!(app.generation_locked());
     let entry = &app.gcode_queue().entries()[0];
     assert_eq!(entry.state, EntryState::Warning);
     assert_eq!(entry.bed_warnings.len(), 1);
+}
+
+#[test]
+fn plotter_app_reload_preserves_the_snapshot_until_the_worker_finishes() {
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(file.path().to_path_buf())
+        .expect("start initial load");
+    wait_for_gcode(&mut app);
+    std::fs::write(file.path(), "G21\nG90\nG1 X20 Y-20 F100\n").expect("change G-code fixture");
+
+    app.reload_gcode(0).expect("start explicit reload");
+
+    assert!(app.gcode_loading());
+    assert_eq!(app.gcode_queue().entries()[0].program.moves[0].x, 10.0);
+    wait_for_gcode(&mut app);
+    assert!(!app.gcode_loading());
+    assert_eq!(app.gcode_queue().entries()[0].program.moves[0].x, 20.0);
+}
+
+#[test]
+fn reload_failure_replaces_the_snapshot_with_a_visible_error() {
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(file.path().to_path_buf())
+        .expect("start initial load");
+    wait_for_gcode(&mut app);
+    std::fs::remove_file(file.path()).expect("remove G-code fixture");
+
+    app.reload_gcode(0).expect("start explicit reload");
+    assert_eq!(app.gcode_queue().entries()[0].state, EntryState::Ready);
+    wait_for_gcode(&mut app);
+
+    let entry = &app.gcode_queue().entries()[0];
+    assert_eq!(entry.state, EntryState::Error);
+    assert_eq!(entry.program.diagnostics[0].line, 0);
+    assert!(entry.program.diagnostics[0]
+        .message
+        .contains(&file.path().display().to_string()));
 }
 
 #[test]
@@ -231,6 +286,7 @@ fn batch_load_sorts_by_filename_before_appending() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
 
     app.load_gcode_files(vec![b, a]).expect("load batch");
+    wait_for_gcode(&mut app);
 
     let names = app
         .gcode_queue()
@@ -257,6 +313,7 @@ fn batch_load_preserves_file_errors_and_continues_in_filename_order() {
 
     app.load_gcode_files(vec![valid, missing.clone()])
         .expect("file errors should not abort the batch");
+    wait_for_gcode(&mut app);
 
     let entries = app.gcode_queue().entries();
     assert_eq!(entries.len(), 2);
@@ -271,6 +328,41 @@ fn batch_load_preserves_file_errors_and_continues_in_filename_order() {
     assert_eq!(diagnostic.line, 0);
     assert!(diagnostic.message.contains(&missing.display().to_string()));
     std::fs::remove_dir_all(dir).expect("remove batch fixtures");
+}
+
+#[test]
+fn queue_panel_shows_loading_and_can_clear_a_pending_batch() {
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(file.path().to_path_buf())
+        .expect("start pending load");
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+    harness
+        .query_all_by_label_contains("Queue")
+        .next()
+        .expect("Queue sidebar button")
+        .click();
+    harness.run_steps(2);
+
+    assert!(harness.query_by_label("Loading G-code...").is_some());
+    assert!(harness.query_by_label("No G-code entries").is_none());
+    let clear = harness
+        .query_by_label("Clear queue")
+        .expect("Clear queue button");
+    assert!(!clear.is_disabled());
+    clear.click();
+    harness.run_steps(2);
+
+    assert!(!harness.state().gcode_loading());
+    assert!(harness.state().gcode_queue().entries().is_empty());
 }
 
 #[test]
@@ -292,6 +384,7 @@ fn queue_panel_deletes_and_clears_gcode_entries() {
         first.path().to_path_buf(),
     ])
     .expect("load UI fixtures");
+    wait_for_gcode(&mut app);
 
     let mut harness = Harness::new_state(
         |ctx, app: &mut PlotterApp| {
@@ -359,8 +452,10 @@ fn queue_panel_selects_the_previewed_gcode_entry() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(first.path().to_path_buf())
         .expect("load first G-code");
+    wait_for_gcode(&mut app);
     app.load_gcode(second.path().to_path_buf())
         .expect("load second G-code");
+    wait_for_gcode(&mut app);
     let mut harness = Harness::new_state(
         |ctx, app: &mut PlotterApp| {
             gui::theme::install_theme(ctx);
@@ -393,6 +488,7 @@ fn queue_panel_reloads_a_gcode_snapshot_only_on_request() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load initial G-code");
+    wait_for_gcode(&mut app);
     let mut harness = Harness::new_state(
         |ctx, app: &mut PlotterApp| {
             gui::theme::install_theme(ctx);
@@ -425,6 +521,8 @@ fn queue_panel_reloads_a_gcode_snapshot_only_on_request() {
         .expect("Reload G-code button")
         .click();
     harness.run_steps(2);
+    wait_for_gcode(harness.state_mut());
+    harness.run_steps(2);
 
     assert_eq!(
         harness.state().gcode_queue().entries()[0].program.moves[0].x,
@@ -434,6 +532,57 @@ fn queue_panel_reloads_a_gcode_snapshot_only_on_request() {
         harness.state().gcode_queue().entries()[0].state,
         EntryState::Warning
     );
+}
+
+#[test]
+fn queue_panel_marks_reload_pending_and_allows_delete() {
+    let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
+    let name = file
+        .path()
+        .file_name()
+        .expect("fixture filename")
+        .to_string_lossy()
+        .into_owned();
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.load_gcode(file.path().to_path_buf())
+        .expect("load initial G-code");
+    wait_for_gcode(&mut app);
+    let mut harness = Harness::new_state(
+        |ctx, app: &mut PlotterApp| {
+            gui::theme::install_theme(ctx);
+            gui::theme::install_icons(ctx);
+            gui::shell::ui(app, ctx);
+        },
+        app,
+    );
+    harness.run_steps(2);
+    harness
+        .query_all_by_label_contains("Queue")
+        .next()
+        .expect("Queue sidebar button")
+        .click();
+    harness.run_steps(2);
+
+    harness
+        .query_by_label("Reload")
+        .expect("Reload G-code button")
+        .click();
+    harness.run_steps(2);
+
+    assert!(harness
+        .query_by_label(&format!("Reloading {name}"))
+        .is_some());
+    assert!(harness
+        .query_by_label("Reload")
+        .expect("Reload G-code button")
+        .is_disabled());
+    harness
+        .query_by_label("Delete")
+        .expect("Delete G-code button")
+        .click();
+    harness.run_steps(2);
+    assert!(harness.state().gcode_queue().entries().is_empty());
+    assert!(!harness.state().gcode_loading());
 }
 
 #[test]
@@ -450,6 +599,7 @@ fn queue_panel_shows_file_level_error_diagnostics() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(path.clone())
         .expect("unreadable file should become an error entry");
+    wait_for_gcode(&mut app);
     let mut harness = Harness::new_state(
         |ctx, app: &mut PlotterApp| {
             gui::theme::install_theme(ctx);
@@ -479,6 +629,7 @@ fn gcode_loading_is_additive_in_queue_and_absent_from_documents() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load initial G-code");
+    wait_for_gcode(&mut app);
     let mut harness = Harness::new_state(
         |ctx, app: &mut PlotterApp| {
             gui::theme::install_theme(ctx);
@@ -515,6 +666,7 @@ fn machine_panel_locks_generation_except_pen_z_and_manual_controls() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load initial G-code");
+    wait_for_gcode(&mut app);
     let mut harness = Harness::new_state(
         |ctx, app: &mut PlotterApp| {
             gui::theme::install_theme(ctx);
@@ -560,6 +712,7 @@ fn pens_panel_disables_pen_library_while_gcode_is_loaded() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load initial G-code");
+    wait_for_gcode(&mut app);
     let mut harness = Harness::new_state(
         |ctx, app: &mut PlotterApp| {
             gui::theme::install_theme(ctx);
@@ -593,6 +746,7 @@ fn pens_panel_disables_layer_edits_but_keeps_expansion() {
     app.open_svg(svg);
     app.load_gcode(gcode.path().to_path_buf())
         .expect("load G-code fixture");
+    wait_for_gcode(&mut app);
     let mut harness = Harness::new_eframe(|cc| {
         gui::theme::install_theme(&cc.egui_ctx);
         gui::theme::install_icons(&cc.egui_ctx);
@@ -672,6 +826,7 @@ fn documents_panel_disables_svg_reload_while_gcode_is_loaded() {
     app.open_svg(svg);
     app.load_gcode(gcode.path().to_path_buf())
         .expect("load G-code fixture");
+    wait_for_gcode(&mut app);
     let mut harness = Harness::new_eframe(|cc| {
         gui::theme::install_theme(&cc.egui_ctx);
         gui::theme::install_icons(&cc.egui_ctx);

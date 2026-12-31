@@ -34,6 +34,17 @@ impl Drop for TestFile {
     }
 }
 
+fn wait_for_gcode(app: &mut PlotterApp) {
+    for _ in 0..100 {
+        app.poll_gcode_loading();
+        if !app.gcode_loading() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("G-code loading did not finish");
+}
+
 fn render(app: &mut PlotterApp) -> egui::FullOutput {
     let ctx = egui::Context::default();
     let input = egui::RawInput {
@@ -91,6 +102,7 @@ fn gcode_preview_draws_raw_machine_coordinates_and_bed_warnings() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load G-code fixture");
+    wait_for_gcode(&mut app);
 
     let output = render(&mut app);
     let segments = output
@@ -125,6 +137,7 @@ fn g92_unknown_origin_is_visible_and_disables_bed_warnings() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load G-code fixture");
+    wait_for_gcode(&mut app);
     assert!(app.gcode_queue().entries()[0].program.origin_unknown);
 
     let output = render(&mut app);
@@ -150,6 +163,7 @@ fn g92_established_origin_preview_uses_machine_positions() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load G-code fixture");
+    wait_for_gcode(&mut app);
 
     let output = render(&mut app);
     let segments = output
@@ -185,6 +199,7 @@ fn gcode_preview_draws_metadata_bounding_box_and_dimensions() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load G-code fixture");
+    wait_for_gcode(&mut app);
 
     let output = render(&mut app);
     let bed = output
@@ -237,6 +252,7 @@ fn gcode_preview_classifies_pen_state_from_configured_z_bands() {
     });
     app.load_gcode(file.path().to_path_buf())
         .expect("load G-code fixture");
+    wait_for_gcode(&mut app);
 
     let output = render(&mut app);
     let segments = output
@@ -279,6 +295,7 @@ fn gcode_preview_uses_idraw_default_pen_positions() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load G-code fixture");
+    wait_for_gcode(&mut app);
 
     let output = render(&mut app);
     let segments = output
@@ -316,6 +333,7 @@ fn gcode_coverage_slider_reveals_paths_and_pen_markers_without_timing() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(file.path().to_path_buf())
         .expect("load G-code fixture");
+    wait_for_gcode(&mut app);
     let black_length = |output: &egui::FullOutput| {
         output
             .shapes
@@ -390,8 +408,10 @@ fn gcode_thumbnails_select_the_previewed_entry() {
     let mut app = PlotterApp::with_settings(JobSettings::default());
     app.load_gcode(first.path().to_path_buf())
         .expect("load first G-code");
+    wait_for_gcode(&mut app);
     app.load_gcode(second.path().to_path_buf())
         .expect("load second G-code");
+    wait_for_gcode(&mut app);
     let first_name = app.gcode_queue().entries()[0].name.clone();
     let second_name = app.gcode_queue().entries()[1].name.clone();
     let mut harness = Harness::new_state(
