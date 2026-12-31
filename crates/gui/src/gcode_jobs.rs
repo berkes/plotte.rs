@@ -159,7 +159,7 @@ impl PlotterApp {
         if self.processing.is_some() {
             return Err("G-code job processing is already running".into());
         }
-        if self.gcode_queue.generation_locked() {
+        if self.gcode_loading.is_loading() || self.gcode_queue.generation_locked() {
             return Err("Clear the G-code queue before processing more layers".into());
         }
         let rows = self.process_layers();
@@ -363,7 +363,8 @@ impl PlotterApp {
         }
     }
 
-    pub(crate) fn clear_gcode_queue(&mut self) {
+    /// Cancel pending G-code work and remove every queue entry.
+    pub fn clear_gcode_queue(&mut self) {
         self.cancel_processing();
         self.gcode_loading.cancel();
         self.gcode_queue.clear();

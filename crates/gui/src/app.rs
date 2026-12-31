@@ -236,6 +236,9 @@ impl PlotterApp {
 
     /// Start loading G-code files in filename order without blocking the UI thread.
     pub fn load_gcode_files(&mut self, mut paths: Vec<PathBuf>) -> Result<(), String> {
+        if self.processing.is_some() {
+            return Err("Wait for G-code job processing to finish".into());
+        }
         paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
         let width = self.settings.machine_width_mm;
         let height = self.settings.machine_height_mm;

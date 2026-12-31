@@ -19,7 +19,8 @@ artwork previews and hierarchical thumbnails are not used.
 the validated entries are ready. Files within one selection retain filename
 order. Selections append in request order even when background work finishes
 out of order. Generation controls stay locked while loading or while entries
-are present.
+are present. External loading and Process are mutually exclusive so generated
+and external entries cannot overtake each other.
 
 Unreadable files stay visible as Error entries and do not abort the rest of the
 batch. The Queue panel shows diagnostics with their source line, or `file` for

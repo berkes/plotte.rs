@@ -297,6 +297,26 @@ fn process_all_excludes_disabled_layers() {
 }
 
 #[test]
+fn processing_and_external_loading_are_mutually_exclusive() {
+    let dir = TestDir::new();
+    let svg = write_two_layer_svg(&dir);
+    let external = dir.path().join("external.gcode");
+    std::fs::write(&external, "G21\nG90\nG1 X10 Y-10 F100\n").expect("write external fixture");
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+    app.open_svg(svg);
+    wait_for_artwork(&mut app);
+    app.load_gcode(external).expect("start external load");
+
+    assert!(app.process_all_to(dir.path().to_path_buf()).is_err());
+
+    app.clear_gcode_queue();
+    app.process_all_to(dir.path().to_path_buf())
+        .expect("start processing after clearing the pending load");
+    assert!(app.load_gcode(dir.path().join("other.gcode")).is_err());
+    app.clear_gcode_queue();
+}
+
+#[test]
 fn process_panel_shows_preparation_state_and_prevents_duplicate_processing() {
     let dir = TestDir::new();
     let svg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

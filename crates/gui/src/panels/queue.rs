@@ -9,10 +9,13 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.label("G-code");
             if ui
-                .button(format!(
-                    "{}  Open G-code...",
-                    egui_phosphor::regular::FOLDER_OPEN
-                ))
+                .add_enabled(
+                    !app.processing(),
+                    egui::Button::new(format!(
+                        "{}  Open G-code...",
+                        egui_phosphor::regular::FOLDER_OPEN
+                    )),
+                )
                 .clicked()
             {
                 if let Some(paths) = app
