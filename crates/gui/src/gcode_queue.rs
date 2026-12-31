@@ -44,6 +44,15 @@ impl GcodeEntry {
                 .unwrap_or_else(|error| error_program(format!("{}: {error}", path.display()))),
             Err(error) => error_program(format!("{}: {error}", path.display())),
         };
+        Self::from_program(path, program, width, height)
+    }
+
+    pub(crate) fn error(path: &Path, width: f64, height: f64, message: &str) -> Self {
+        let program = error_program(format!("{}: {message}", path.display()));
+        Self::from_program(path, program, width, height)
+    }
+
+    fn from_program(path: &Path, program: Program, width: f64, height: f64) -> Self {
         let bed_warnings = program.bed_warnings(width, height);
         let name = path
             .file_name()

@@ -15,6 +15,7 @@ struct LoadBatch {
     height: f64,
 }
 
+#[derive(Clone)]
 struct Reload {
     request_id: u64,
     entry_id: u64,
@@ -54,7 +55,7 @@ pub(crate) struct GcodeLoading {
     batch_order: VecDeque<u64>,
     pending_batches: BTreeMap<u64, LoadBatch>,
     ready_batches: BTreeMap<u64, Vec<GcodeEntry>>,
-    reloads: BTreeMap<u64, u64>,
+    reloads: BTreeMap<u64, Reload>,
 }
 
 impl Default for GcodeLoading {
@@ -156,7 +157,6 @@ impl GcodeLoading {
         self.next_reload_id += 1;
         let request_id = self.next_reload_id;
         queue.set_reloading(entry_id, true);
-        self.reloads.insert(request_id, entry_id);
         let reload = Reload {
             request_id,
             entry_id,
@@ -164,6 +164,7 @@ impl GcodeLoading {
             width,
             height,
         };
+        self.reloads.insert(request_id, reload.clone());
         if let Err(error) = self.work_sender.send(Work::Reload(reload)) {
             self.reloads.remove(&request_id);
             queue.set_reloading(entry_id, false);
@@ -179,7 +180,7 @@ impl GcodeLoading {
                 Ok(Completion::Reload(loaded)) => self.complete_reload(queue, loaded),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    self.cancel();
+                    self.fail_pending(queue);
                     break;
                 }
             }
@@ -194,7 +195,11 @@ impl GcodeLoading {
     }
 
     fn complete_reload(&mut self, queue: &mut GcodeQueue, loaded: LoadedReload) {
-        if self.reloads.remove(&loaded.request_id) == Some(loaded.entry_id) {
+        if self
+            .reloads
+            .remove(&loaded.request_id)
+            .is_some_and(|pending| pending.entry_id == loaded.entry_id)
+        {
             queue.replace(loaded.entry_id, *loaded.entry);
         }
     }
@@ -212,12 +217,51 @@ impl GcodeLoading {
         }
     }
 
+    fn fail_pending(&mut self, queue: &mut GcodeQueue) {
+        while let Some(id) = self.batch_order.pop_front() {
+            let entries = self.ready_batches.remove(&id).unwrap_or_else(|| {
+                self.pending_batches
+                    .get(&id)
+                    .map(|batch| {
+                        batch
+                            .paths
+                            .iter()
+                            .map(|path| {
+                                GcodeEntry::error(
+                                    path,
+                                    batch.width,
+                                    batch.height,
+                                    "G-code worker stopped",
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            });
+            for entry in entries {
+                queue.push(entry);
+            }
+        }
+        self.pending_batches.clear();
+        self.ready_batches.clear();
+        for (_, reload) in std::mem::take(&mut self.reloads) {
+            let entry = GcodeEntry::error(
+                &reload.path,
+                reload.width,
+                reload.height,
+                "G-code worker stopped",
+            );
+            queue.replace(reload.entry_id, entry);
+        }
+    }
+
     pub(crate) fn is_loading(&self) -> bool {
         !self.batch_order.is_empty() || !self.reloads.is_empty()
     }
 
     pub(crate) fn cancel_reload(&mut self, entry_id: u64) {
-        self.reloads.retain(|_, pending| *pending != entry_id);
+        self.reloads
+            .retain(|_, pending| pending.entry_id != entry_id);
     }
 
     pub(crate) fn cancel(&mut self) {
@@ -236,6 +280,15 @@ mod tests {
 
     fn entry(name: &str) -> GcodeEntry {
         GcodeEntry::read(Path::new(name), 100.0, 100.0)
+    }
+
+    fn valid_entry(name: &str) -> GcodeEntry {
+        let path =
+            std::env::temp_dir().join(format!("plotte-rs-worker-{}-{name}", std::process::id()));
+        std::fs::write(&path, "G21\nG90\nG1 X10 Y-10 F100\n").expect("write valid fixture");
+        let entry = GcodeEntry::read(&path, 100.0, 100.0);
+        std::fs::remove_file(path).expect("remove valid fixture");
+        entry
     }
 
     #[test]
@@ -326,6 +379,36 @@ mod tests {
 
         assert!(queue.entries().is_empty());
         assert!(!loading.is_loading());
+    }
+
+    #[test]
+    fn stopped_workers_become_visible_errors() {
+        let mut queue = GcodeQueue::default();
+        queue.push(valid_entry("original.gcode"));
+        assert_eq!(
+            queue.entries()[0].state,
+            crate::gcode_queue::EntryState::Ready
+        );
+        let mut loading = GcodeLoading {
+            workers_started: true,
+            ..GcodeLoading::default()
+        };
+        loading
+            .start_batch(vec![PathBuf::from("pending.gcode")], 100.0, 100.0)
+            .expect("start batch");
+        loading.start_reload(&mut queue, 0).expect("start reload");
+
+        loading.fail_pending(&mut queue);
+
+        assert!(!loading.is_loading());
+        assert_eq!(queue.entries().len(), 2);
+        for entry in queue.entries() {
+            assert_eq!(entry.state, crate::gcode_queue::EntryState::Error);
+            assert!(entry.program.diagnostics[0]
+                .message
+                .contains("worker stopped"));
+            assert!(!entry.reloading);
+        }
     }
 
     #[test]
