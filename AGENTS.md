@@ -48,6 +48,15 @@ In Rust, using Cargo.
     in his daily workflows.
   - Dave, a developer who knows (some) rust. Is familiar with plotting and plotters, but not experienced. He knows about code, less about the domain of plotting.
 
+### Screenshots
+
+- Take a screenshot whenever the GUI changes visibly (new pane, changed layout, new workflow step) and when the README needs a visual. Keep `docs/gui-screenshot.png` current with the current UI.
+- Store screenshots as PNG in `./docs` and link them from the README with a relative path (e.g. `![...](docs/gui-screenshot.png)`).
+- Capture with the `wayland-mcp` MCP server (`wayland-mcp-kurojs`, run via `uvx wayland-mcp-kurojs`) and its `capture_screenshot` tool. Add it to Vibe with `vibe mcp add wayland --transport stdio --command uvx --arg wayland-mcp-kurojs`; new sessions pick it up after a reload.
+- `capture_screenshot` needs a capture backend: the `grim` binary, or the XDG desktop portal (`org.freedesktop.portal.Screenshot`) with PyGObject importable by the server's own Python. A plain `uvx` venv cannot see the system `python3-gi`, so the portal backend fails there; install `grim` or run the server with system site packages visible.
+- Run the GUI with `cargo run -p plotte-rs-gui`. In sandboxed shells, set `LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu` so the bundled `libstdc++` does not break mesa/EGL, and call the toolchain cargo directly (e.g. `~/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo`) when the rustup proxies fail.
+- The full workflow (adding the server, smoke-testing it over stdio, backend detection, gotchas) is documented in the `wayland-mcp` Vibe skill.
+
 ## UI guidelines
 
 ### Grid items
