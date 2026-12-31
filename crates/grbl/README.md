@@ -8,7 +8,7 @@ commands (hold/resume/status/soft-reset), status parsing, and abort
 recovery. See the [full documentation](https://github.com/berkes/plotte.rs)
 for details.
 
-## Standalone G-code parsing
+## G-code parsing
 
 `grbl::gcode::parse` currently accepts `G21`/`G90` setup, linear `G0`/`G1`
 moves with `X`/`Y`/`Z`/`F`, and `M0` pauses. Motion requires both setup

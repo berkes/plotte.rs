@@ -1,6 +1,6 @@
 //! Application state and non-UI behavior for plotter-gui: machine
-//! connection events, SVG documents, job building and G-code export.
-//! Rendering lives in the `panels/` modules, laid out by `shell`.
+//! connection events and SVG documents. G-code job orchestration lives in
+//! `gcode_jobs`; rendering lives in the `panels/` modules, laid out by `shell`.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -12,6 +12,7 @@ use eframe::egui;
 use grbl::{Command, Event, LayerJob, MachineHandle, PlotJob};
 use svg2gcode::{self, Artwork};
 
+use crate::gcode_jobs::{GcodeJobBatch, GcodeJobProgress};
 use crate::gcode_queue::GcodeQueue;
 use crate::shell::{self, Step};
 use crate::util::{load_last_dir, state_file, LoadResult};
@@ -27,6 +28,7 @@ pub(crate) struct Document {
     /// Pen binding per layer, parallel to `artwork.layers`; an index into
     /// `PlotterApp::pens`, or None for "auto" (match by color / layer order).
     pub(crate) layer_pen: Vec<Option<usize>>,
+    pub(crate) process: Vec<GcodeJobProgress>,
     pub(crate) loader: Option<Receiver<LoadResult>>,
     /// Whether the document's layer tree is expanded in the Pens & layers panel.
     pub(crate) expanded: bool,
@@ -148,6 +150,9 @@ pub struct PlotterApp {
     /// The plot queue across all documents (issue #4).
     pub(crate) queue: PlotQueue,
     pub(crate) gcode_queue: GcodeQueue,
+    pub(crate) processing: Option<GcodeJobBatch>,
+    pub(crate) process_generation: u64,
+    pub(crate) process_gcode_to: Option<PathBuf>,
 
     /// Currently selected workflow step in the navigation shell.
     pub(crate) step: Step,
@@ -191,6 +196,9 @@ impl PlotterApp {
             save_gcode_to: None,
             queue: PlotQueue::default(),
             gcode_queue: GcodeQueue::default(),
+            processing: None,
+            process_generation: 0,
+            process_gcode_to: None,
             step: Step::Documents,
             steps_collapsed: false,
         };
@@ -236,7 +244,7 @@ impl PlotterApp {
     }
 
     pub fn generation_locked(&self) -> bool {
-        self.gcode_queue.generation_locked()
+        self.processing.is_some() || self.gcode_queue.generation_locked()
     }
 
     pub fn start_logging(&mut self) {
@@ -259,13 +267,20 @@ impl PlotterApp {
     /// Remember the directory of a chosen path, persisted across runs.
     pub(crate) fn remember_dir(&mut self, path: &std::path::Path) {
         if let Some(dir) = path.parent().filter(|d| d.is_dir()) {
-            self.last_dir = Some(dir.to_path_buf());
-            if let Some(state) = state_file() {
-                if let Some(parent) = state.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let _ = std::fs::write(&state, dir.to_string_lossy().as_bytes());
+            self.remember_folder(dir);
+        }
+    }
+
+    pub(crate) fn remember_folder(&mut self, directory: &std::path::Path) {
+        if !directory.is_dir() {
+            return;
+        }
+        self.last_dir = Some(directory.to_path_buf());
+        if let Some(state) = state_file() {
+            if let Some(parent) = state.parent() {
+                let _ = std::fs::create_dir_all(parent);
             }
+            let _ = std::fs::write(&state, directory.to_string_lossy().as_bytes());
         }
     }
 
@@ -428,6 +443,7 @@ impl PlotterApp {
             artwork: None,
             layer_enabled: Vec::new(),
             layer_pen: Vec::new(),
+            process: Vec::new(),
             loader: Some(rx),
             expanded: true,
         });
@@ -449,7 +465,7 @@ impl PlotterApp {
 
     /// Close a document, keeping the active document stable when possible.
     pub(crate) fn close_document(&mut self, index: usize) {
-        if index >= self.documents.len() {
+        if index >= self.documents.len() || self.processing.is_some() {
             return;
         }
         let doc = self.documents.remove(index);
@@ -482,6 +498,11 @@ impl PlotterApp {
                             pens.iter()
                                 .position(|p| norm_hex(&p.color) == norm_hex(&l.color))
                         })
+                        .collect();
+                    doc.process = art
+                        .layers
+                        .iter()
+                        .map(|_| GcodeJobProgress::default())
                         .collect();
                     doc.artwork = Some(art);
                     logs.push(format!(
@@ -742,6 +763,7 @@ impl eframe::App for PlotterApp {
             self.on_event(ev);
         }
         self.poll_loader();
+        self.poll_processing();
 
         shell::ui(self, ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -779,11 +801,17 @@ mod tests {
                 page_w: 10.0,
                 page_h: 10.0,
             };
+            let process = art
+                .layers
+                .iter()
+                .map(|_| GcodeJobProgress::default())
+                .collect();
             app.documents.push(Document {
                 path: PathBuf::from("test.svg"),
                 artwork: Some(art),
                 layer_enabled: enabled,
                 layer_pen: pens,
+                process,
                 loader: None,
                 expanded: true,
             });
@@ -1074,5 +1102,23 @@ mod tests {
         let app = app_with_docs(vec![(vec!["#ff0000"], vec![true], vec![None])]);
         assert!(app.build_layer_job(99, 0).is_none());
         assert!(app.build_layer_job(0, 99).is_none());
+    }
+
+    #[test]
+    fn close_document_is_blocked_during_gcode_job_processing() {
+        let mut app = app_with_docs(vec![(vec!["#ff0000"], vec![true], vec![None])]);
+        let (_sender, receiver) = unbounded();
+        app.processing = Some(GcodeJobBatch {
+            generation: 1,
+            receiver,
+            remaining: 1,
+            processed: 0,
+            warnings: 0,
+            errors: 0,
+        });
+
+        app.close_document(0);
+
+        assert_eq!(app.documents.len(), 1);
     }
 }

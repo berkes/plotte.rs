@@ -1,4 +1,4 @@
-//! Canonical standalone G-code preview with raw machine coordinates,
+//! Canonical G-code preview with raw machine coordinates,
 //! bed warnings, dimensions, selectable flat thumbnails and manual path coverage.
 
 use eframe::egui;

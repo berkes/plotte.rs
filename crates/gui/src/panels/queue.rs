@@ -98,11 +98,11 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
         }
     }
     if let Some(index) = delete_gcode {
-        if let Err(error) = app.gcode_queue.delete(index) {
+        if let Err(error) = app.delete_gcode_entry(index) {
             app.log(format!("Could not delete G-code entry: {error}"));
         }
     }
     if clear_gcode {
-        app.gcode_queue.clear();
+        app.clear_gcode_queue();
     }
 }

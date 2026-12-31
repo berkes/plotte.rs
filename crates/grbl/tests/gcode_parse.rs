@@ -137,7 +137,7 @@ fn feed_only_motion_blocks_update_feed_without_creating_moves() {
 #[test]
 fn captures_m0_program_pauses_with_source_lines() {
     let program = parse("G21\nG90\nM0\nG1 X1 F100\nM0\n")
-        .expect("M0 is part of the supported standalone contract");
+        .expect("M0 is part of the supported G-code contract");
 
     assert!(program.diagnostics.is_empty());
     assert_eq!(program.moves.len(), 1);
