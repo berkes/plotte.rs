@@ -9,10 +9,13 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.label("G-code");
             if ui
-                .button(format!(
-                    "{}  Open G-code...",
-                    egui_phosphor::regular::FOLDER_OPEN
-                ))
+                .add_enabled(
+                    !app.processing(),
+                    egui::Button::new(format!(
+                        "{}  Open G-code...",
+                        egui_phosphor::regular::FOLDER_OPEN
+                    )),
+                )
                 .clicked()
             {
                 if let Some(paths) = app
@@ -24,7 +27,7 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
                         app.remember_dir(first);
                     }
                     match app.load_gcode_files(paths) {
-                        Ok(()) => app.log("Loaded G-code files"),
+                        Ok(()) => app.log("Loading G-code files"),
                         Err(error) => app.log(format!("Could not load G-code: {error}")),
                     }
                 }
@@ -33,17 +36,23 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
         });
 
     let has_gcode_entries = !app.gcode_queue.entries().is_empty();
+    let loading = app.gcode_loading();
     let mut clear_gcode = false;
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new("G-code queue").heading());
         if ui
-            .add_enabled(has_gcode_entries, egui::Button::new("Clear queue"))
+            .add_enabled(
+                has_gcode_entries || loading,
+                egui::Button::new("Clear queue"),
+            )
             .clicked()
         {
             clear_gcode = true;
         }
     });
-    if !has_gcode_entries {
+    if loading {
+        ui.label("Loading G-code...");
+    } else if !has_gcode_entries {
         ui.label("No G-code entries");
     }
     let active_gcode = app.gcode_queue.active_index();
@@ -54,16 +63,24 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
         .num_columns(3)
         .show(ui, |ui| {
             for (index, entry) in app.gcode_queue.entries().iter().enumerate() {
+                let state = if entry.reloading {
+                    "Reloading".to_string()
+                } else {
+                    format!("{:?}", entry.state)
+                };
                 if ui
                     .selectable_label(
                         active_gcode == Some(index),
-                        format!("{:?} {}", entry.state, entry.name),
+                        format!("{state} {}", entry.name),
                     )
                     .clicked()
                 {
                     select_gcode = Some(index);
                 }
-                if ui.button("Reload").clicked() {
+                if ui
+                    .add_enabled(!entry.reloading, egui::Button::new("Reload"))
+                    .clicked()
+                {
                     reload_gcode = Some(index);
                 }
                 if ui.button("Delete").clicked() {
@@ -93,7 +110,7 @@ pub(crate) fn ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
         }
     }
     if let Some(index) = reload_gcode {
-        if let Err(error) = app.gcode_queue.reload(index) {
+        if let Err(error) = app.reload_gcode(index) {
             app.log(format!("Could not reload G-code entry: {error}"));
         }
     }

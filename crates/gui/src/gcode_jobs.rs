@@ -6,7 +6,7 @@ use crossbeam_channel::{unbounded, Receiver, TryRecvError};
 use svg2gcode::{generate_gcode_job, ColorLayer, GcodeJobMetadata};
 
 use crate::app::PlotterApp;
-use crate::gcode_queue::EntryState as GcodeEntryState;
+use crate::gcode_queue::{EntryState as GcodeEntryState, GcodeEntry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GcodeJobState {
@@ -55,12 +55,17 @@ pub struct GcodeJob {
     pub drawing_size: Option<(f64, f64)>,
 }
 
+/// Outcome of writing and validating one generated G-code job.
 #[derive(Debug)]
 pub struct GcodeJobResult {
+    /// Identifier shared by all jobs in one processing batch.
     pub generation: u64,
+    /// Source document index.
     pub doc: usize,
+    /// Source layer index.
     pub layer: usize,
-    pub result: Result<PathBuf, String>,
+    /// Validated queue entry, or the file creation error.
+    pub result: Result<GcodeEntry, String>,
 }
 
 pub fn write_new(path: &Path, lines: &[String]) -> std::io::Result<()> {
@@ -77,6 +82,7 @@ pub fn write_new(path: &Path, lines: &[String]) -> std::io::Result<()> {
     result
 }
 
+/// Generate, write, read back, and validate one G-code job.
 pub fn run_gcode_job(job: GcodeJob) -> GcodeJobResult {
     let GcodeJob {
         generation,
@@ -96,8 +102,8 @@ pub fn run_gcode_job(job: GcodeJob) -> GcodeJobResult {
     };
     let lines = generate_gcode_job(&artwork_layer, &settings, &metadata, drawing_size);
     let result = write_new(&path, &lines)
-        .map(|()| path.clone())
-        .map_err(|error| format!("{}: {error}", path.display()));
+        .map_err(|error| format!("{}: {error}", path.display()))
+        .map(|()| GcodeEntry::read(&path, settings.machine_width_mm, settings.machine_height_mm));
     GcodeJobResult {
         generation,
         doc,
@@ -153,7 +159,7 @@ impl PlotterApp {
         if self.processing.is_some() {
             return Err("G-code job processing is already running".into());
         }
-        if self.gcode_queue.generation_locked() {
+        if self.gcode_loading.is_loading() || self.gcode_queue.generation_locked() {
             return Err("Clear the G-code queue before processing more layers".into());
         }
         let rows = self.process_layers();
@@ -224,44 +230,40 @@ impl PlotterApp {
         Ok(())
     }
 
-    fn complete_process(&mut self, result: &GcodeJobResult) -> GcodeJobState {
-        let (state, message) = match &result.result {
-            Err(error) => (GcodeJobState::Error, error.clone()),
-            Ok(path) => match self.load_gcode(path.clone()) {
-                Err(error) => (GcodeJobState::Error, error),
-                Ok(()) => {
-                    let entry = self
-                        .gcode_queue
-                        .entries()
-                        .last()
-                        .expect("successful load appends an entry");
-                    let state = match entry.state {
-                        GcodeEntryState::Ready => GcodeJobState::Processed,
-                        GcodeEntryState::Warning => GcodeJobState::Warning,
-                        GcodeEntryState::Error => GcodeJobState::Error,
-                    };
-                    let mut messages = entry
-                        .program
-                        .diagnostics
-                        .iter()
-                        .map(|diagnostic| diagnostic.message.clone())
-                        .collect::<Vec<_>>();
-                    if !entry.bed_warnings.is_empty() {
-                        messages.push(format!("{} bed warning(s)", entry.bed_warnings.len()));
-                    }
-                    let message = if messages.is_empty() {
-                        path.display().to_string()
-                    } else {
-                        messages.join("; ")
-                    };
-                    (state, message)
+    fn complete_process(&mut self, result: GcodeJobResult) -> GcodeJobState {
+        let GcodeJobResult {
+            doc, layer, result, ..
+        } = result;
+        let (state, message) = match result {
+            Err(error) => (GcodeJobState::Error, error),
+            Ok(entry) => {
+                let state = match entry.state {
+                    GcodeEntryState::Ready => GcodeJobState::Processed,
+                    GcodeEntryState::Warning => GcodeJobState::Warning,
+                    GcodeEntryState::Error => GcodeJobState::Error,
+                };
+                let mut messages = entry
+                    .program
+                    .diagnostics
+                    .iter()
+                    .map(|diagnostic| diagnostic.message.clone())
+                    .collect::<Vec<_>>();
+                if !entry.bed_warnings.is_empty() {
+                    messages.push(format!("{} bed warning(s)", entry.bed_warnings.len()));
                 }
-            },
+                let message = if messages.is_empty() {
+                    entry.path.display().to_string()
+                } else {
+                    messages.join("; ")
+                };
+                self.gcode_queue.push(entry);
+                (state, message)
+            }
         };
         if let Some(process) = self
             .documents
-            .get_mut(result.doc)
-            .and_then(|doc| doc.process.get_mut(result.layer))
+            .get_mut(doc)
+            .and_then(|doc| doc.process.get_mut(layer))
         {
             *process = GcodeJobProgress {
                 state,
@@ -297,7 +299,7 @@ impl PlotterApp {
                     {
                         continue;
                     }
-                    let state = self.complete_process(&result);
+                    let state = self.complete_process(result);
                     let finished = {
                         let Some(batch) = &mut self.processing else {
                             return;
@@ -361,8 +363,10 @@ impl PlotterApp {
         }
     }
 
-    pub(crate) fn clear_gcode_queue(&mut self) {
+    /// Cancel pending G-code work and remove every queue entry.
+    pub fn clear_gcode_queue(&mut self) {
         self.cancel_processing();
+        self.gcode_loading.cancel();
         self.gcode_queue.clear();
         self.reset_process_states();
     }
@@ -372,6 +376,9 @@ impl PlotterApp {
             return Err(format!("G-code entry {index} does not exist"));
         }
         self.cancel_processing();
+        if let Some(id) = self.gcode_queue.entry_id(index) {
+            self.gcode_loading.cancel_reload(id);
+        }
         let result = self.gcode_queue.delete(index);
         if !self.gcode_queue.generation_locked() {
             self.reset_process_states();

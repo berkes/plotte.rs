@@ -1,23 +1,18 @@
 # Glossary
 
-## A
-
-## B
-
-## C
-
-## D
-
-## E
-
-## F
-
 ## G
 
-* **G-code**: G-code (abbreviation for geometric code, ISO 6983-1). Used to control the plotter.
-  
-... etc
+* **G-code**: Geometric code (ISO 6983-1) used to control the plotter.
+* **G-code job**: A complete G-code file for one processed layer, including its setup, motion, parking, pauses, and footer.
 
-## Z
+## P
 
-## Numbers and symbols
+* **Preview preparation**: Cached bounds, path segments, and path-coverage length derived from one validated snapshot.
+
+## Q
+
+* **Queue entry**: One G-code source file, its validation state, and its validated snapshot in the G-code queue.
+
+## V
+
+* **Validated snapshot**: The canonical parsed program used by preview and plotting. It changes only through explicit reload or replacement of its queue entry.

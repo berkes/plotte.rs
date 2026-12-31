@@ -47,7 +47,7 @@ The original python version can be found under `./python`.
    layer-color order. Each row reports Unprocessed, Processing,
    Processed, Warning, or Error.
 5. Review the generated entries in **Queue** and the canonical preview.
-   Every file is read back through the G-code parser before it is
+   Every file is read and validated in the job worker before it is
    appended; generation controls stay locked until the queue is cleared.
 
 The current **Run** panel still plots the SVG path and retains its
@@ -73,68 +73,11 @@ settings discovery remains unchanged until #20:
 - macOS: `~/Library/Application Support/plotte.rs/pens.toml`.
 - Windows: `%APPDATA%\plotte.rs\pens.toml`.
 
-## G-code preview
+## G-code workflow
 
-The sidebar workflow is **Documents**, **Machine**, **Pens & layers**,
-**Process**, **Queue**, **Run**, and **Session & log**. Documents only loads
-SVG files. Process creates complete G-code job files from enabled layers;
-Queue owns G-code loading and entry management. Run retains the existing SVG
-plotting and whole-job export until the queue plotting slice in #25.
-
-The central preview is driven only by parsed G-code. With no entries it
-shows `Open G-code to see the preview.` even when SVG documents are open;
-SVG-era artwork previews and hierarchical thumbnails are not used.
-
-`Open G-code...` in the Queue panel appends files in filename order.
-Unreadable files stay visible as Error entries and do not abort the rest of
-the batch. The Queue panel shows diagnostics with their source line, or
-`file` for read failures. Entries can be selected for preview, reloaded,
-deleted individually, or removed with `Clear queue`.
-
-### G-code job file format
-
-Each processed layer is a complete job containing modal setup, pen and feed
-commands, parking, an in-file `M0`, drawing moves, and the footer. GRBL `$`
-commands and realtime characters are not embedded. Files are named
-`NNN_source_layer.gcode` with a zero-padded deterministic prefix and sanitized
-source/layer components. Creation uses no-overwrite semantics: a collision
-marks that layer Error, preserves the existing file, and does not stop other
-layers. Successful writes are read back through the parser and appended in the
-same order.
-
-Versioned `; plotte.rs key: value` comments record `source-svg`, `generated-utc`,
-`layer-name`, optional `pen-name`, `color`, and valid optional
-`drawing-width-mm`/`drawing-height-mm`. Motion and machine behavior come from
-the actual G-code, not metadata. The current layer name is its color identity;
-structural SVG layer names remain tracked in
-[#8](https://github.com/berkes/plotte.rs/issues/8). External files may omit
-metadata; malformed recognized dimensions produce a Warning and deterministic
-fallback bounds without changing motion.
-
-The temporary parser contract requires `G21` and `G90` before motion.
-Linear `G1` moves also require a positive modal `F`; later moves may inherit
-it. `G0` rapids do not require `F`. Feed-only `G0`/`G1` blocks update the
-modal feed without creating a move. Missing setup or linear feed and zero,
-negative or non-finite `F` produce Error diagnostics. Other printer-specific
-semantics are being verified in [#26](https://github.com/berkes/plotte.rs/issues/26).
-
-`G92` changes the logical work position without moving the pen. When an
-earlier valid move establishes the machine position, subsequent work offsets
-are applied to preview geometry, bounds and bed checks while the original
-logical XYZ values remain available. If `G92` appears before a machine
-position is established, the preview shows a Warning and the logical work
-coordinates instead of guessing an origin; the machine bed and red bed
-warnings are hidden until that origin is known. Firmware-specific reset and
-offset persistence remain part of [#26](https://github.com/berkes/plotte.rs/issues/26).
-
-With a known machine origin, preview uses raw machine millimetres: bed X is
-`0..machine_width` and Y is `-machine_height..0`, with out-of-bed segments in
-red. The manual **Path coverage** slider reveals parsed paths and pen up/down
-markers only. It has
-no playback-speed or travel-time estimates; those are deferred to
-[#27](https://github.com/berkes/plotte.rs/issues/27). Pen state uses the
-nearest editable pen Z within 5 mm, preferring pen-up on ties; out-of-band
-moves remain dark grey.
+See [G-code workflow](docs/gcode-workflow.md) for background loading, validated
+queue snapshots, cached previews, the job file format, and the temporary parser
+contract.
 
 ## Logging
 
