@@ -235,6 +235,25 @@ fn plotter_app_loads_gcode_with_its_bed_settings() {
 }
 
 #[test]
+fn large_gcode_load_finishes_without_dropping_moves() {
+    let mut source = String::from("G21\nG90\nG1 F100\n");
+    for index in 0..5_000 {
+        source.push_str(&format!("G1 X{} Y-10\n", index % 100));
+    }
+    let file = TestFile::new(&source);
+    let mut app = PlotterApp::with_settings(JobSettings::default());
+
+    app.load_gcode(file.path().to_path_buf())
+        .expect("start large load");
+    assert!(app.gcode_loading());
+    assert!(app.gcode_queue().entries().is_empty());
+    wait_for_gcode(&mut app);
+
+    assert_eq!(app.gcode_queue().entries().len(), 1);
+    assert_eq!(app.gcode_queue().entries()[0].program.moves.len(), 5_000);
+}
+
+#[test]
 fn plotter_app_reload_preserves_the_snapshot_until_the_worker_finishes() {
     let file = TestFile::new("G21\nG90\nG1 X10 Y-10 F100\n");
     let mut app = PlotterApp::with_settings(JobSettings::default());

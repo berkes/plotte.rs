@@ -1,6 +1,10 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use config::JobSettings;
 use grbl::gcode::{parse, BedWarning, Diagnostic, Program, Severity};
+
+use crate::gcode_preview::{PreviewPreparation, PreviewSettings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryState {
@@ -80,6 +84,7 @@ pub struct GcodeQueue {
     entries: Vec<GcodeEntry>,
     active: Option<usize>,
     next_entry_id: u64,
+    preview_cache: BTreeMap<u64, PreviewPreparation>,
 }
 
 impl GcodeQueue {
@@ -126,8 +131,30 @@ impl GcodeQueue {
         };
         entry.id = id;
         entry.reloading = false;
+        self.preview_cache.remove(&id);
         self.entries[index] = entry;
         true
+    }
+
+    pub(crate) fn prepared(
+        &mut self,
+        index: usize,
+        settings: &JobSettings,
+    ) -> Option<(&GcodeEntry, &PreviewPreparation)> {
+        let id = self.entry_id(index)?;
+        let preview_settings = PreviewSettings::from(settings);
+        let recalculate = self
+            .preview_cache
+            .get(&id)
+            .is_none_or(|prepared| prepared.settings != preview_settings);
+        if recalculate {
+            let preparation = {
+                let entry = &self.entries[index];
+                PreviewPreparation::new(&entry.program, settings)
+            };
+            self.preview_cache.insert(id, preparation);
+        }
+        Some((&self.entries[index], self.preview_cache.get(&id)?))
     }
 
     pub fn select(&mut self, index: usize) -> Result<(), String> {
@@ -149,7 +176,8 @@ impl GcodeQueue {
         if index >= self.entries.len() {
             return Err(format!("G-code entry {index} does not exist"));
         }
-        self.entries.remove(index);
+        let removed = self.entries.remove(index);
+        self.preview_cache.remove(&removed.id);
         self.active = match self.active {
             Some(active) if active < index => Some(active),
             Some(active) if active > index => Some(active - 1),
@@ -163,6 +191,7 @@ impl GcodeQueue {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.active = None;
+        self.preview_cache.clear();
     }
 
     pub(crate) fn entry_id(&self, index: usize) -> Option<u64> {
@@ -183,5 +212,76 @@ impl GcodeQueue {
 
     pub fn generation_locked(&self) -> bool {
         !self.entries.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_preparation_is_reused_and_invalidated_by_reload() {
+        let path = std::env::temp_dir().join(format!(
+            "plotte-rs-preview-cache-{}.gcode",
+            std::process::id()
+        ));
+        std::fs::write(&path, "G21\nG90\nG1 X10 Y0 F100\n").expect("write initial fixture");
+        let mut queue = GcodeQueue::default();
+        queue
+            .load(&path, 100.0, 100.0)
+            .expect("load initial fixture");
+        let settings = JobSettings::default();
+
+        let first = queue.prepared(0, &settings).expect("initial preparation").1;
+        assert_eq!(first.path_len, 10.0);
+        let first_pointer = first as *const _ as usize;
+        let second_pointer =
+            queue.prepared(0, &settings).expect("cached preparation").1 as *const _ as usize;
+        assert_eq!(first_pointer, second_pointer);
+
+        std::fs::write(&path, "G21\nG90\nG1 X20 Y0 F100\n").expect("write replacement fixture");
+        queue.reload(0).expect("reload replacement fixture");
+        let reloaded = queue
+            .prepared(0, &settings)
+            .expect("reloaded preparation")
+            .1;
+        assert_eq!(reloaded.path_len, 20.0);
+
+        queue
+            .load(&path, 100.0, 100.0)
+            .expect("load second fixture");
+        queue.prepared(1, &settings).expect("second preparation");
+        assert_eq!(queue.preview_cache.len(), 2);
+        queue.delete(0).expect("delete first entry");
+        assert_eq!(queue.preview_cache.len(), 1);
+        queue.clear();
+        assert!(queue.preview_cache.is_empty());
+
+        std::fs::remove_file(path).expect("remove fixture");
+    }
+
+    #[test]
+    fn preview_preparation_tracks_relevant_settings() {
+        let mut queue = GcodeQueue::default();
+        queue
+            .load(Path::new("missing-preview-settings.gcode"), 100.0, 100.0)
+            .expect("load fixture");
+        let mut settings = JobSettings {
+            machine_width_mm: 100.0,
+            machine_height_mm: 100.0,
+            pen_up_z: 0.0,
+            pen_down_z: 10.0,
+            ..JobSettings::default()
+        };
+
+        let first = queue.prepared(0, &settings).expect("initial preparation").1;
+        assert_eq!(first.max_x, 100.0);
+        assert_eq!(first.settings.pen_up_z, 0.0);
+
+        settings.machine_width_mm = 200.0;
+        settings.pen_up_z = 2.0;
+        let changed = queue.prepared(0, &settings).expect("changed preparation").1;
+        assert_eq!(changed.max_x, 200.0);
+        assert_eq!(changed.settings.pen_up_z, 2.0);
     }
 }

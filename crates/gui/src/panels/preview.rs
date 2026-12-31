@@ -1,9 +1,11 @@
 //! Canonical G-code preview with raw machine coordinates,
 //! bed warnings, dimensions, selectable flat thumbnails and manual path coverage.
 
+use config::JobSettings;
 use eframe::egui;
 
 use crate::app::PlotterApp;
+use crate::gcode_preview::{PreviewPreparation, PreviewSettings};
 use crate::gcode_queue::GcodeEntry;
 
 /// Width of the miniature column on the right edge of the preview.
@@ -30,6 +32,7 @@ fn gcode_ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
         );
         ui.label(format!("{}%", (app.sim_progress * 100.0).round() as i64));
     });
+    let settings = app.settings.clone();
     let rect = ui.available_rect_before_wrap();
     let thumb_rect = egui::Rect::from_min_size(
         egui::pos2(rect.right() - THUMB_W, rect.top()),
@@ -38,45 +41,45 @@ fn gcode_ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
     let canvas_rect =
         egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() - THUMB_W, rect.height()));
     let mut canvas = ui.new_child(egui::UiBuilder::new().max_rect(canvas_rect));
-    gcode_canvas_ui(app, &mut canvas);
+    gcode_canvas_ui(app, &settings, &mut canvas);
     let mut thumbs = ui.new_child(egui::UiBuilder::new().max_rect(thumb_rect));
-    gcode_thumbs_ui(app, &mut thumbs);
+    gcode_thumbs_ui(app, &settings, &mut thumbs);
 }
 
-fn gcode_canvas_ui(app: &PlotterApp, ui: &mut egui::Ui) {
-    let Some(entry) = app.gcode_queue.active_entry() else {
+fn gcode_canvas_ui(app: &mut PlotterApp, settings: &JobSettings, ui: &mut egui::Ui) {
+    let Some(index) = app.gcode_queue.active_index() else {
         return;
     };
     let rect = egui::Rect::from_min_size(ui.cursor().left_top(), ui.available_size());
+    let coverage = app.sim_progress;
+    let Some((entry, prepared)) = app.gcode_queue.prepared(index, settings) else {
+        return;
+    };
     paint_gcode(
         &ui.painter_at(rect),
         rect,
         entry,
-        &app.settings,
+        prepared,
         true,
         24.0,
-        Some(app.sim_progress),
+        Some(coverage),
     );
 }
 
-fn gcode_thumbs_ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
+fn gcode_thumbs_ui(app: &mut PlotterApp, settings: &JobSettings, ui: &mut egui::Ui) {
     let active = app.gcode_queue.active_index();
     let mut selected = None;
     egui::ScrollArea::vertical()
         .id_salt("gcode_preview_thumbnails")
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            for (index, entry) in app.gcode_queue.entries().iter().enumerate() {
+            for index in 0..app.gcode_queue.entries().len() {
                 let is_active = active == Some(index);
-                if gcode_thumbnail(
-                    ui,
-                    entry,
-                    &app.settings,
-                    is_active,
-                    THUMB_W - 8.0,
-                    THUMB_H_DOC,
-                )
-                .clicked()
+                let Some((entry, prepared)) = app.gcode_queue.prepared(index, settings) else {
+                    continue;
+                };
+                if gcode_thumbnail(ui, entry, prepared, is_active, THUMB_W - 8.0, THUMB_H_DOC)
+                    .clicked()
                 {
                     selected = Some(index);
                 }
@@ -99,7 +102,7 @@ fn gcode_thumbs_ui(app: &mut PlotterApp, ui: &mut egui::Ui) {
 fn gcode_thumbnail(
     ui: &mut egui::Ui,
     entry: &GcodeEntry,
-    settings: &config::JobSettings,
+    prepared: &PreviewPreparation,
     active: bool,
     w: f32,
     h: f32,
@@ -108,7 +111,7 @@ fn gcode_thumbnail(
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
-    paint_gcode(&painter, rect, entry, settings, false, 4.0, None);
+    paint_gcode(&painter, rect, entry, prepared, false, 4.0, None);
     if active {
         painter.rect_stroke(
             rect,
@@ -127,7 +130,7 @@ enum PenState {
     Unknown,
 }
 
-fn pen_state(z: f64, settings: &config::JobSettings) -> PenState {
+fn pen_state(z: f64, settings: &PreviewSettings) -> PenState {
     const DELTA: f64 = 5.0;
 
     let up = (z - settings.pen_up_z).abs();
@@ -141,49 +144,23 @@ fn pen_state(z: f64, settings: &config::JobSettings) -> PenState {
     }
 }
 
-fn gcode_path_len(entry: &GcodeEntry) -> f64 {
-    let mut previous = [0.0; 3];
-    let mut total = 0.0;
-    for mv in &entry.program.moves {
-        let current = mv.display_position();
-        total += (current[0] - previous[0])
-            .hypot(current[1] - previous[1])
-            .hypot(current[2] - previous[2]);
-        previous = current;
-    }
-    total
-}
-
 fn paint_gcode(
     painter: &egui::Painter,
     rect: egui::Rect,
     entry: &GcodeEntry,
-    settings: &config::JobSettings,
+    prepared: &PreviewPreparation,
     show_dimensions: bool,
     pad: f64,
     coverage: Option<f64>,
 ) {
-    let bed_w = settings.machine_width_mm;
-    let bed_h = settings.machine_height_mm;
-    let origin_unknown = entry.program.origin_unknown;
-    let bounds = entry.program.bounding_box();
-    let mut min_x = 0.0_f64;
-    let mut max_x = if origin_unknown { 0.0 } else { bed_w };
-    let mut min_y = if origin_unknown { 0.0 } else { -bed_h };
-    let mut max_y = 0.0_f64;
-    if let Some(bounds) = bounds {
-        min_x = min_x.min(bounds.min_x);
-        max_x = max_x.max(bounds.max_x);
-        min_y = min_y.min(bounds.min_y);
-        max_y = max_y.max(bounds.max_y);
-    }
-    for mv in &entry.program.moves {
-        let position = mv.display_position();
-        min_x = min_x.min(position[0]);
-        max_x = max_x.max(position[0]);
-        min_y = min_y.min(position[1]);
-        max_y = max_y.max(position[1]);
-    }
+    let bed_w = prepared.settings.machine_width;
+    let bed_h = prepared.settings.machine_height;
+    let origin_unknown = prepared.origin_unknown;
+    let bounds = prepared.drawing_bounds;
+    let min_x = prepared.min_x;
+    let max_x = prepared.max_x;
+    let min_y = prepared.min_y;
+    let max_y = prepared.max_y;
 
     let size = rect.size();
     let panel_origin = rect.min;
@@ -254,35 +231,28 @@ fn paint_gcode(
         }
     }
 
-    let budget = coverage.map(|coverage| coverage * gcode_path_len(entry));
+    let budget = coverage.map(|coverage| coverage * prepared.path_len);
     let mut covered = 0.0;
-    let mut start = [0.0, 0.0];
-    let mut previous_z = 0.0;
-    for mv in &entry.program.moves {
+    for segment in &prepared.segments {
         if budget.is_some_and(|budget| covered >= budget) {
             break;
         }
-        let position = mv.display_position();
-        let segment_len = (position[0] - start[0])
-            .hypot(position[1] - start[1])
-            .hypot(position[2] - previous_z);
-        if segment_len <= f64::EPSILON {
-            start = [position[0], position[1]];
-            previous_z = position[2];
+        if segment.length <= f64::EPSILON {
             continue;
         }
         let fraction = budget.map_or(1.0, |budget| {
-            ((budget - covered) / segment_len).clamp(0.0, 1.0)
+            ((budget - covered) / segment.length).clamp(0.0, 1.0)
         });
         if fraction <= 0.0 {
             break;
         }
+        let start = segment.start;
         let end = [
-            start[0] + (position[0] - start[0]) * fraction,
-            start[1] + (position[1] - start[1]) * fraction,
+            start[0] + (segment.end[0] - start[0]) * fraction,
+            start[1] + (segment.end[1] - start[1]) * fraction,
         ];
         if start != end {
-            let color = match pen_state(position[2], settings) {
+            let color = match pen_state(segment.z, &prepared.settings) {
                 PenState::Up => egui::Color32::GRAY,
                 PenState::Down => egui::Color32::BLACK,
                 PenState::Unknown => egui::Color32::DARK_GRAY,
@@ -292,7 +262,7 @@ fn paint_gcode(
                 egui::Stroke::new(if show_dimensions { 1.0_f32 } else { 0.75_f32 }, color),
             );
         }
-        if fraction >= 1.0 && position[2] != previous_z {
+        if fraction >= 1.0 && segment.z != segment.previous_z {
             painter.circle_filled(
                 to_screen(end[0], end[1]),
                 if show_dimensions { 3.0_f32 } else { 1.5_f32 },
@@ -302,9 +272,7 @@ fn paint_gcode(
         if fraction < 1.0 {
             break;
         }
-        covered += segment_len;
-        start = [position[0], position[1]];
-        previous_z = position[2];
+        covered += segment.length;
     }
     for warning in &entry.bed_warnings {
         painter.line_segment(
