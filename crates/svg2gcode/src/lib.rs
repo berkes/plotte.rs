@@ -92,7 +92,7 @@ impl Artwork {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StandaloneMetadata {
+pub struct GcodeJobMetadata {
     pub source_svg: String,
     pub generated_utc: String,
     pub layer_name: String,
@@ -672,7 +672,7 @@ fn filename_component(value: &str, fallback: &str) -> String {
     }
 }
 
-pub fn standalone_filename(order: usize, source_svg: &Path, layer_name: &str) -> String {
+pub fn gcode_job_filename(order: usize, source_svg: &Path, layer_name: &str) -> String {
     let source = source_svg
         .file_stem()
         .map(|name| name.to_string_lossy())
@@ -689,10 +689,10 @@ fn push_metadata(lines: &mut Vec<String>, key: &str, value: &str) {
     lines.push(format!("; plotte.rs {key}: {value}"));
 }
 
-pub fn standalone_layer_gcode(
+pub fn generate_gcode_job(
     layer: &ColorLayer,
     settings: &JobSettings,
-    metadata: &StandaloneMetadata,
+    metadata: &GcodeJobMetadata,
     drawing_size: Option<(f64, f64)>,
 ) -> Vec<String> {
     let mut lines = Vec::new();

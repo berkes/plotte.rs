@@ -2,7 +2,7 @@
 
 An opinioated, desktop controller for UUNA TEK / iDraw pen plotters (DrawCore boards running GRBL 1.1).
 
-* previews standalone G-code with raw machine coordinates and manual path coverage.
+* previews G-code with raw machine coordinates and manual path coverage.
 * has workflow to plot multiple files with multiple layers.
 * streams G-code over USB serial.
 * saves G-code per layer.
@@ -51,19 +51,19 @@ The original python version can be found under `./python`.
    appended; generation controls stay locked until the queue is cleared.
 
 The current **Run** panel still plots the SVG path and retains its
-controls until standalone plotting lands in
+controls until queue plotting lands in
 [#25](https://github.com/berkes/plotte.rs/issues/25). `Save G-code...`
 still exports the existing whole job, with `M0` pauses between colors,
 for UGS, CNCjs, or another sender; per-layer processing does not replace
 it.
 
-## Standalone G-code preview
+## G-code preview
 
 The sidebar workflow is **Documents**, **Machine**, **Pens & layers**,
 **Process**, **Queue**, **Run**, and **Session & log**. Documents only loads
-SVG files. Process creates standalone files from enabled layers; Queue owns
-standalone G-code loading and entry management. Run retains the existing SVG
-plotting and whole-job export until the standalone plotting slice in #25.
+SVG files. Process creates complete G-code job files from enabled layers;
+Queue owns G-code loading and entry management. Run retains the existing SVG
+plotting and whole-job export until the queue plotting slice in #25.
 
 The central preview is driven only by parsed G-code. With no entries it
 shows `Open G-code to see the preview.` even when SVG documents are open;
@@ -75,7 +75,7 @@ the batch. The Queue panel shows diagnostics with their source line, or
 `file` for read failures. Entries can be selected for preview, reloaded,
 deleted individually, or removed with `Clear queue`.
 
-### Standalone file format
+### G-code job file format
 
 Each processed layer is a complete job containing modal setup, pen and feed
 commands, parking, an in-file `M0`, drawing moves, and the footer. GRBL `$`

@@ -2,24 +2,22 @@ use config::JobSettings;
 use kurbo::Point;
 use std::path::Path;
 
-use plotte_rs_svg2gcode::{
-    standalone_filename, standalone_layer_gcode, ColorLayer, StandaloneMetadata,
-};
+use plotte_rs_svg2gcode::{gcode_job_filename, generate_gcode_job, ColorLayer, GcodeJobMetadata};
 
 #[test]
-fn standalone_layer_contains_metadata_and_complete_job() {
+fn gcode_job_layer_contains_metadata_and_complete_job() {
     let layer = ColorLayer {
         color: "#ff0000".into(),
         polylines: vec![vec![Point::new(0.0, 0.0), Point::new(10.0, 10.0)]],
     };
-    let metadata = StandaloneMetadata {
+    let metadata = GcodeJobMetadata {
         source_svg: "/tmp/My drawing.svg".into(),
         generated_utc: "2026-12-30T23:00:00Z".into(),
         layer_name: "#ff0000".into(),
         pen_name: Some("Red pen".into()),
     };
 
-    let lines = standalone_layer_gcode(
+    let lines = generate_gcode_job(
         &layer,
         &JobSettings::default(),
         &metadata,
@@ -45,19 +43,19 @@ fn standalone_layer_contains_metadata_and_complete_job() {
 }
 
 #[test]
-fn standalone_layer_sanitizes_metadata_and_omits_invalid_dimensions() {
+fn gcode_job_layer_sanitizes_metadata_and_omits_invalid_dimensions() {
     let layer = ColorLayer {
         color: "#ff0000".into(),
         polylines: vec![vec![Point::new(0.0, 0.0)]],
     };
-    let metadata = StandaloneMetadata {
+    let metadata = GcodeJobMetadata {
         source_svg: "first\nsecond".into(),
         generated_utc: "2026-12-30T23:00:00Z".into(),
         layer_name: "#ff0000".into(),
         pen_name: None,
     };
 
-    let source = standalone_layer_gcode(
+    let source = generate_gcode_job(
         &layer,
         &JobSettings::default(),
         &metadata,
@@ -72,13 +70,13 @@ fn standalone_layer_sanitizes_metadata_and_omits_invalid_dimensions() {
 }
 
 #[test]
-fn standalone_filename_is_ordered_and_sanitized() {
+fn gcode_job_filename_is_ordered_and_sanitized() {
     assert_eq!(
-        standalone_filename(7, Path::new("/tmp/My drawing.svg"), "#ff0000"),
+        gcode_job_filename(7, Path::new("/tmp/My drawing.svg"), "#ff0000"),
         "007_my-drawing_ff0000.gcode"
     );
     assert_eq!(
-        standalone_filename(8, Path::new("/tmp/___ .svg"), "###"),
+        gcode_job_filename(8, Path::new("/tmp/___ .svg"), "###"),
         "008_svg_layer.gcode"
     );
 }

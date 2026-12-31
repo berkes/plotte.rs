@@ -6,8 +6,8 @@ use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use gui::app::PlotterApp;
+use gui::gcode_jobs::write_new;
 use gui::gcode_queue::EntryState;
-use gui::standalone::write_new;
 
 static NEXT_DIR_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -17,7 +17,7 @@ impl TestDir {
     fn new() -> Self {
         let id = NEXT_DIR_ID.fetch_add(1, Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("plotte-rs-standalone-{}-{id}", std::process::id()));
+            std::env::temp_dir().join(format!("plotte-rs-gcode-job-{}-{id}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("create test directory");
         Self(path)
@@ -75,7 +75,7 @@ fn wait_for_processing(app: &mut PlotterApp) {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    panic!("standalone processing did not finish");
+    panic!("G-code job processing did not finish");
 }
 
 fn write_two_layer_svg(dir: &TestDir) -> PathBuf {
@@ -100,7 +100,7 @@ fn process_all_writes_reads_back_and_appends_in_deterministic_order() {
     wait_for_artwork(&mut app);
 
     app.process_all_to(dir.path().to_path_buf())
-        .expect("start standalone processing");
+        .expect("start G-code job processing");
     assert!(app.processing());
     wait_for_processing(&mut app);
 
@@ -154,7 +154,7 @@ fn process_all_preserves_collisions_and_continues_partial_batches() {
     wait_for_artwork(&mut app);
 
     app.process_all_to(dir.path().to_path_buf())
-        .expect("start standalone processing");
+        .expect("start G-code job processing");
     wait_for_processing(&mut app);
 
     assert_eq!(
@@ -201,7 +201,7 @@ fn process_all_marks_readback_bed_warnings() {
     wait_for_artwork(&mut app);
 
     app.process_all_to(dir.path().to_path_buf())
-        .expect("start standalone processing");
+        .expect("start G-code job processing");
     wait_for_processing(&mut app);
 
     let entries = app.gcode_queue().entries();
@@ -242,7 +242,7 @@ fn process_all_marks_readback_errors() {
     wait_for_artwork(&mut app);
 
     app.process_all_to(dir.path().to_path_buf())
-        .expect("start standalone processing");
+        .expect("start G-code job processing");
     wait_for_processing(&mut app);
 
     let entries = app.gcode_queue().entries();
@@ -287,7 +287,7 @@ fn process_all_excludes_disabled_layers() {
     harness
         .state_mut()
         .process_all_to(dir.path().to_path_buf())
-        .expect("start standalone processing");
+        .expect("start G-code job processing");
     wait_for_processing(harness.state_mut());
 
     assert_eq!(harness.state().gcode_queue().entries().len(), 1);
@@ -307,7 +307,7 @@ fn process_panel_shows_preparation_state_and_prevents_duplicate_processing() {
     app.open_svg(svg);
     wait_for_artwork(&mut app);
     app.process_all_to(dir.path().to_path_buf())
-        .expect("start standalone processing");
+        .expect("start G-code job processing");
     wait_for_processing(&mut app);
 
     let mut harness = Harness::new_state(
