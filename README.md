@@ -2,53 +2,27 @@
 
 An opinioated, desktop controller for UUNA TEK / iDraw pen plotters (DrawCore boards running GRBL 1.1).
 
-* previews G-code with raw machine coordinates and manual path coverage.
-* has workflow to plot multiple files with multiple layers.
-* streams G-code over USB serial.
-* saves G-code per layer.
+* Converts SVG files into one or more G-code files.
+* Previews G-code.
+* Uses batch workflow to plot multiple files with multiple layers using multiple pens.
+* Streams G-code over USB serial.
+* Keeps logs and history for reference and re-use.
 
 Forked from [LordKromdar/uunatek_3_software](https://github.com/LordKromdar/uunatek_3_software).
 The original python version can be found under `./python`.
 
-## First run — calibrate before plotting
-
-1. **Connect**: pick the COM port, click Connect. After the banner,
-   the app reads the firmware settings and reports its speed limits.
-   If homing is enabled in the firmware ($22=1) it homes automatically
-   and sets the work origin (X0 Y0) at Home -- the carriage will move
-   on connect. If homing is disabled ($22=0) it says so and uses the
-   current carriage position as the origin instead (enable homing with
-   `$22=1` if your machine has limit switches). The pen parks back at
-   the origin before every pen change and when the plot finishes. You
-   can re-zero anywhere with `Set origin here`.
-2. **Check pen Z direction**: with a pen fitted, click `Pen down` then
-   `Pen up`. The iDraw reference defaults are **Z0.5 = pen raised and
-   Z5 = pen on paper**. If your machine moves the opposite way, swap
-   the two Z values. Default drawing/travel/Z feeds are
-   **2000/8000/5000 mm/min**. Existing saved configurations keep their
-   saved values; adjust these settings for your machine and pen.
-3. **Check orientation**: plot a small asymmetric test. If it comes
-   out mirrored or rotated, toggle the `Mirror machine X/Y` boxes in
-   the size panel until the plot matches the intended orientation.
-   Open the generated G-code to inspect its raw machine-coordinate
-   preview; mirroring is applied only to the generated G-code.
-4. Do a dry run with no pen (or pen high) on a small test SVG before
-   committing to a 3-hour plot.
-
 ## Processing a multi-color SVG
 
-1. `Open SVG...` in **Documents** — loading runs in the background.
-   Paths are grouped into layers by stroke color. Convert text to paths
-   in Inkscape first (*Path → Object to Path*).
+1. `Open SVG...` in **Documents** — Paths are grouped into layers by stroke color.
 2. Check the bed, feeds, pen positions, and parking in **Machine**.
 3. Enable layers and optionally bind pens in **Pens & layers**.
 4. Choose **Process → Process all...** and select an output directory.
-   Enabled layers are written in the background in pen, document, and
-   layer-color order. Each row reports Unprocessed, Processing,
-   Processed, Warning, or Error.
-5. Review the generated entries in **Queue** and the canonical preview.
+   Enabled layers are written as G-code, in pen, document, and
+   layer-color order. Conversion Warnings or Errors are shown when the G-code cannot
+   be plotted, or is outside of the plotters ranges.
+6. Review the generated entries in **Queue** and preview.
    Every file is read and validated in the job worker before it is
-   appended; generation controls stay locked until the queue is cleared.
+   appended;
 
 The current **Run** panel still plots the SVG path and retains its
 controls until queue plotting lands in
